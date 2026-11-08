@@ -13,7 +13,7 @@ const SEED_RECIPES = [
       { item: "green beans", qty: 1, unit: "lb", cat: "produce" },
       { item: "olive oil", qty: 3, unit: "tbsp", cat: "pantry" },
       { item: "garlic", qty: 4, unit: "clove", cat: "produce" },
-    ], steps: ["Toss everything with oil, garlic, lemon.", "Roast at 425°F for 35 min."] },
+    ], steps: ["Toss everything with oil, garlic, lemon.", "Roast at 425\u00b0F for 35 min."] },
   { id: "r2", name: "Black Bean Tacos", tags: ["dinner", "vegetarian", "quick"], time: 25, servings: 4,
     ingredients: [
       { item: "black beans", qty: 2, unit: "can", cat: "pantry" },
@@ -59,7 +59,7 @@ const CAT_LABEL = { produce: "Produce", meat: "Meat & Seafood", dairy: "Dairy & 
 const DIETS = [
   { id: "anything", label: "Anything" },
   { id: "vegetarian", label: "Vegetarian" },
-  { id: "quick", label: "Quick (≤30m)" },
+  { id: "quick", label: "Quick (\u226430m)" },
   { id: "healthy", label: "Healthy" },
 ];
 
@@ -87,7 +87,7 @@ function fmtQty(q) {
 
 // Display a grocery quantity. Weight units (g/kg/oz/lb) are converted to oz,
 // then shown as lb once they're 16 oz or more (easier to read). Everything else
-// — counts, cups, tbsp, bunches, cans — is left in its original unit.
+// \u2014 counts, cups, tbsp, bunches, cans \u2014 is left in its original unit.
 function fmtGrocery(qty, unit) {
   const u = (unit || "").toLowerCase();
   if (WEIGHT[u]) {
@@ -160,19 +160,16 @@ export default function MealPlanner() {
   const [inventory, setInventory] = useState([]); // [{item, qty, unit, lowAt}]
   const [checked, setChecked] = useState({});
   const [tripHidden, setTripHidden] = useState([]);  // item keys taken off for this shopping trip only
-  const [grocMergeFrom, setGrocMergeFrom] = useState(null);  // grocery item name being merged into another
   const [extras, setExtras] = useState([]);          // [{id, text, recurring, done}] non-pantry grocery add-ons
   const [ratings, setRatings] = useState({});        // recipeId -> 1..5 stars
   const [recipeCats, setRecipeCats] = useState(["Breakfast", "Lunch", "Dinner", "Snacks"]); // customizable category names
   const [recipeCatMap, setRecipeCatMap] = useState({}); // recipeId -> [category names]
-  const [aliases, setAliases] = useState({}); // { "alias name": "canonical name" } — merges duplicate item names
   const [catPickup, setCatPickup] = useState(null);  // recipe id "picked up" to assign to a category
   const [newCatInput, setNewCatInput] = useState("");
   const [extraInput, setExtraInput] = useState("");
   const [diet, setDiet] = useState("anything");
   const [defaultServings, setDefaultServings] = useState(4);
   const [loaded, setLoaded] = useState(false);
-  const [loadOk, setLoadOk] = useState(false);   // true only after a confirmed good load — gates autosave
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState("");
   const [newInv, setNewInv] = useState({ item: "", qty: "", unit: "oz", lowAt: "" });
@@ -196,8 +193,7 @@ export default function MealPlanner() {
   const [snackInputs, setSnackInputs] = useState({});  // { day: "text being typed" }
   const [parsing, setParsing] = useState(false);       // image parse in progress
   const [parseError, setParseError] = useState("");
-  const [addingSavedFor, setAddingSavedFor] = useState(null); // recipe id whose add-panel is open
-  const [addSlots, setAddSlots] = useState({});               // { "day|meal": true } selected slots to add
+  const [addingSavedFor, setAddingSavedFor] = useState(null); // {recipeId, meal} slot-pick in Recipes tab
   const [receiptParsing, setReceiptParsing] = useState(false);
   const [receiptError, setReceiptError] = useState("");
   const [receiptItems, setReceiptItems] = useState(null);     // [{item, qty, unit, include}] pending review
@@ -248,32 +244,18 @@ export default function MealPlanner() {
     setRatings(s.ratings || {});
     if (s.recipeCats) setRecipeCats(s.recipeCats);
     setRecipeCatMap(s.recipeCatMap || {});
-    setAliases(s.aliases || {});
   }
 
   useEffect(() => {
     (async () => {
       setLoaded(false);
-      setLoadOk(false);
       if (supabase) {
         if (!household) { setLoaded(true); return; } // wait for a code
-        try {
-          const { data, error } = await supabase.from("meal_planner").select("*").eq("device_id", household).maybeSingle();
-          if (error) {
-            // fetch failed — do NOT mark load OK, so we never overwrite good data with empty state
-            setLoaded(true);
-            return;
-          }
-          if (data?.state) applyState(data.state);
-          setLoadOk(true);   // a clean fetch (even if the row is new/empty) — safe to save now
-        } catch (e) {
-          setLoaded(true);
-          return;            // network error: leave loadOk false so autosave stays blocked
-        }
+        const { data } = await supabase.from("meal_planner").select("*").eq("device_id", household).maybeSingle();
+        if (data?.state) applyState(data.state);
       } else {
         const raw = localStorage.getItem("wt_state");
         if (raw) applyState(JSON.parse(raw));
-        setLoadOk(true);
       }
       setLoaded(true);
     })();
@@ -281,15 +263,15 @@ export default function MealPlanner() {
 
   // ---- Persist on any change ----------------------------------------------
   useEffect(() => {
-    if (!loaded || !loadOk) return;   // never save until we've confirmed a good load
-    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, aliases };
+    if (!loaded) return;
+    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap };
     if (supabase) {
       if (!household) return;
       supabase.from("meal_planner").upsert({ device_id: household, state, updated_at: new Date().toISOString() }).then(() => {});
     } else {
       localStorage.setItem("wt_state", JSON.stringify(state));
     }
-  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, aliases, loaded, loadOk, household]);
+  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, loaded, household]);
 
   const filteredRecipes = useMemo(() => {
     if (diet === "anything") return recipes;
@@ -374,9 +356,9 @@ export default function MealPlanner() {
       if (!resp.ok) throw new Error(data.error || "Chat failed");
       const fresh = data.recipes || [];
       if (fresh.length) setRecipes((prev) => [...fresh, ...prev]);
-      setChatLog([...nextLog, { role: "assistant", content: data.reply || "…", recipes: fresh }]);
+      setChatLog([...nextLog, { role: "assistant", content: data.reply || "\u2026", recipes: fresh }]);
     } catch (e) {
-      setChatLog([...nextLog, { role: "assistant", content: `Sorry — something went wrong: ${e.message}. Check that the chat function and API key are set up.`, recipes: [] }]);
+      setChatLog([...nextLog, { role: "assistant", content: `Sorry \u2014 something went wrong: ${e.message}. Check that the chat function and API key are set up.`, recipes: [] }]);
     } finally {
       setChatBusy(false);
     }
@@ -390,23 +372,6 @@ export default function MealPlanner() {
       [day]: { ...(prev[day] || {}), [meal]: { recipeId: recipe.id, servings: recipe.servings || defaultServings } },
     }));
     setAddingFor(null);
-  }
-
-  // Add a recipe to many day|meal slots at once (from the Recipes tab).
-  function addRecipeToSlots(recipe, slotKeys) {
-    if (!slotKeys.length) return;
-    setRecipes((prev) => (prev.find((r) => r.id === recipe.id) ? prev : [recipe, ...prev]));
-    setPlan((prev) => {
-      const next = { ...prev };
-      slotKeys.forEach((key) => {
-        const [day, meal] = key.split("|");
-        next[day] = { ...(next[day] || {}), [meal]: { recipeId: recipe.id, servings: recipe.servings || defaultServings } };
-      });
-      return next;
-    });
-    setAddingSavedFor(null);
-    setAddSlots({});
-    setTab("plan");
   }
 
   // Move (swap) a meal between two slots, each identified as "day|meal".
@@ -499,10 +464,26 @@ export default function MealPlanner() {
     setShowHousehold(false);
   }
 
-  // Force the PWA to fetch the latest deploy: clear caches, drop the service
-  // worker, and hard-reload. Fixes "new features aren't showing" on the app.
+  // Force the PWA to fetch the latest deploy. IMPORTANT: we save the current
+  // state to Supabase and WAIT for it to finish BEFORE clearing caches and
+  // reloading \u2014 otherwise an in-flight save (e.g. recipes you just added) can
+  // be interrupted by the reload and appear to "disappear" afterward.
   async function forceUpdate() {
     setUpdating(true);
+    // 1) Flush current state to Supabase and wait for confirmation.
+    try {
+      if (supabase && household) {
+        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap };
+        const { error } = await supabase.from("meal_planner").upsert({ device_id: household, state, updated_at: new Date().toISOString() });
+        if (error) throw error;
+      }
+    } catch (e) {
+      // If the save fails, STOP \u2014 don't wipe caches and reload over unsaved data.
+      setUpdating(false);
+      alert("Couldn't save your latest changes before updating. Check your connection and try again.");
+      return;
+    }
+    // 2) Now it's safe to clear caches, drop the service worker, and hard-reload.
     try {
       if ("caches" in window) {
         const names = await caches.keys();
@@ -531,9 +512,6 @@ export default function MealPlanner() {
   }
 
   // ---- Aggregate ingredients (scaled by per-day servings) -----------------
-  // Resolve an item name through the alias map to its canonical name.
-  const canon = (name) => aliases[norm(name)] || name;
-
   const aggregated = useMemo(() => {
     // Meal-prep model: each distinct recipe is cooked ONCE per week (one batch
     // at its own serving size), no matter how many days/slots it appears on.
@@ -555,14 +533,13 @@ export default function MealPlanner() {
       if (!r) return;
       const scale = defaultServings / (r.servings || 1);   // match the popup's scaling
       r.ingredients.forEach((ing) => {
-        const name = canon(ing.item);                       // resolve aliases so duplicates merge
-        const key = norm(name) + "|" + ing.unit;
-        if (!map[key]) map[key] = { ...ing, item: name, qty: 0 };
+        const key = norm(ing.item) + "|" + ing.unit;
+        if (!map[key]) map[key] = { ...ing, qty: 0 };
         map[key].qty += ing.qty * scale;   // one batch, scaled to the chosen serving size
       });
     });
     return Object.values(map);
-  }, [plan, recipes, defaultServings, aliases]);
+  }, [plan, recipes, defaultServings]);
 
   // How many day-slots each recipe fills this week (for the "cooked once, eaten N days" note)
   const recipeUsage = useMemo(() => {
@@ -851,21 +828,6 @@ export default function MealPlanner() {
     setTripHidden((prev) => (prev.includes(key) ? prev : [...prev, key]));
   }
 
-  // Merge grocery item `fromName` into `toName` and remember it forever
-  // (an alias), so the two names combine automatically on every future list.
-  function mergeGrocery(fromName, toName) {
-    const from = norm(fromName);
-    const to = norm(toName);
-    if (from === to) { setGrocMergeFrom(null); return; }
-    setAliases((prev) => {
-      const next = { ...prev, [from]: toName };
-      // repoint any existing aliases that pointed at the old name
-      Object.keys(next).forEach((k) => { if (norm(next[k]) === from) next[k] = toName; });
-      return next;
-    });
-    setGrocMergeFrom(null);
-  }
-
   // ---- Week archive ------------------------------------------------------
   function planIsEmpty() {
     return !Object.values(plan).some((dp) => dp && Object.keys(dp).length);
@@ -1043,7 +1005,7 @@ export default function MealPlanner() {
 
   function cookMeal(recipe, slotKey) {
     if (!recipe) return;
-    if (cookedSlots[slotKey]) return;   // already cooked — don't deplete twice
+    if (cookedSlots[slotKey]) return;   // already cooked \u2014 don't deplete twice
     // one batch, scaled to the current default servings (matches the grocery model)
     const scale = defaultServings / (recipe.servings || 1);
     setInventory((prev) => {
@@ -1174,6 +1136,44 @@ export default function MealPlanner() {
     URL.revokeObjectURL(url);
   }
 
+  // Build the grocery list as clean plain text for texting / pasting.
+  function buildListText() {
+    let txt = "\ud83d\uded2 Grocery List\n\n";
+    CAT_ORDER.forEach((cat) => {
+      const arr = groceryList[cat];
+      if (!arr?.length) return;
+      txt += CAT_LABEL[cat] + "\n";
+      arr.forEach((n) => { txt += n.isSnack ? `\u2022 ${n.item}\n` : `\u2022 ${fmtGrocery(n.needQty, n.unit)} ${n.item}\n`; });
+      txt += "\n";
+    });
+    if (extras.length) {
+      txt += "Extras\n";
+      extras.forEach((x) => { txt += `\u2022 ${x.text}\n`; });
+    }
+    return txt.trim();
+  }
+
+  // Share/copy the grocery list so it can go into a text message, notes, etc.
+  // On phones this opens the native share sheet (which includes Messages);
+  // otherwise it copies to the clipboard.
+  async function shareList() {
+    const txt = buildListText();
+    if (!txt) { alert("Nothing on the list yet."); return; }
+    // Prefer the native share sheet on phones (lets you pick Messages directly).
+    if (navigator.share) {
+      try { await navigator.share({ title: "Grocery List", text: txt }); return; }
+      catch (e) { /* user cancelled or share unavailable \u2014 fall through to copy */ }
+    }
+    // Otherwise copy to clipboard.
+    try {
+      await navigator.clipboard.writeText(txt);
+      alert("Grocery list copied \u2014 paste it into a text message.");
+    } catch (e) {
+      // very old browsers: show it so it can be copied by hand
+      prompt("Copy your grocery list:", txt);
+    }
+  }
+
   const C = {
     bg: "#FBF7F0", ink: "#2B2620", sub: "#7A7264", line: "#E5DDCE",
     sage: "#6B7B5A", sageD: "#54634A", clay: "#C67B4E", cream: "#FFFFFF", chip: "#F0EADB", amber: "#B8862E",
@@ -1211,7 +1211,7 @@ export default function MealPlanner() {
             <h1 style={{ margin: 0, fontSize: 26 }}>WeeklyForkast</h1>
           </div>
           <p style={{ fontFamily: uiFont, fontSize: 14, color: C.sub, lineHeight: 1.6, marginTop: 0 }}>
-            Enter a household code to open your shared kitchen. Everyone who uses the same code sees the same plan, pantry, and preferences — on any device. Pick a code together and share it.
+            Enter a household code to open your shared kitchen. Everyone who uses the same code sees the same plan, pantry, and preferences \u2014 on any device. Pick a code together and share it.
           </p>
           <div style={{ fontFamily: uiFont }}>
             <input
@@ -1250,7 +1250,7 @@ export default function MealPlanner() {
         <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
           <div style={{ flex: "1 1 160px" }}>
             <div style={{ fontSize: 16, fontWeight: 600, cursor: "pointer", textDecoration: "underline dotted", textUnderlineOffset: 3 }} onClick={() => setViewRecipe(r)}>{r.name}</div>
-            <div style={{ fontSize: 12.5, color: C.sub, marginTop: 2 }}>{r.time} min · makes {r.servings} · {(r.tags || []).slice(0, 3).join(", ")}</div>
+            <div style={{ fontSize: 12.5, color: C.sub, marginTop: 2 }}>{r.time} min \u00b7 makes {r.servings} \u00b7 {(r.tags || []).slice(0, 3).join(", ")}</div>
             <div style={{ display: "flex", alignItems: "center", gap: 2, marginTop: 6 }}>
               {[1, 2, 3, 4, 5].map((s) => (
                 <button key={s} onClick={() => setRating(r.id, s)} title={`${s} star${s > 1 ? "s" : ""}`} style={{ background: "none", border: "none", cursor: "pointer", padding: 1, display: "flex" }}>
@@ -1274,7 +1274,7 @@ export default function MealPlanner() {
               ...stepBtn(C), width: "auto", padding: "0 10px", height: 32, gap: 5, fontSize: 12, fontWeight: 600,
               background: pickedUp ? C.clay : C.cream, color: pickedUp ? "#fff" : C.sageD, borderColor: pickedUp ? C.clay : C.line,
             }}><FolderPlus size={14} /> {isMobile ? "" : "Categorize"}</button>
-            <button onClick={() => { const opening = addingSavedFor?.recipeId !== r.id; setAddingSavedFor(opening ? { recipeId: r.id } : null); setAddSlots({}); }} style={{
+            <button onClick={() => setAddingSavedFor(addingSavedFor?.recipeId === r.id ? null : { recipeId: r.id, meal: (r.tags || []).includes("breakfast") ? "breakfast" : (r.tags || []).includes("lunch") ? "lunch" : "dinner" })} style={{
               display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", background: C.sage, color: "#fff",
               border: "none", borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: "pointer",
             }}><CalendarPlus size={14} /> {isMobile ? "Add" : "Add to plan"}</button>
@@ -1284,55 +1284,32 @@ export default function MealPlanner() {
           </div>
         </div>
 
-        {addingSavedFor?.recipeId === r.id && (() => {
-          const selected = Object.keys(addSlots).filter((k) => addSlots[k]);
-          return (
+        {addingSavedFor?.recipeId === r.id && (
           <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${C.line}` }}>
-            <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>Tap any slots to add this to ({activeWeek === "this" ? "this week" : "next week"}):</div>
-            <div style={{ display: "grid", gridTemplateColumns: `auto repeat(${MEALS.length}, 1fr)`, gap: 4, marginBottom: 10 }}>
-              <div />
+            <div style={{ fontSize: 12, color: C.sub, marginBottom: 6 }}>Which meal?</div>
+            <div style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
               {MEALS.map((mm) => (
-                <div key={mm.id} style={{ fontSize: 10.5, fontWeight: 700, color: C.sageD, textTransform: "uppercase", textAlign: "center", letterSpacing: .3, paddingBottom: 2 }}>{isMobile ? mm.label.slice(0, 3) : mm.label}</div>
-              ))}
-              {DAYS.map((d) => (
-                <React.Fragment key={d}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: C.ink, display: "flex", alignItems: "center", paddingRight: 6 }}>{d.slice(0, 3)}</div>
-                  {MEALS.map((mm) => {
-                    const key = `${d}|${mm.id}`;
-                    const on = addSlots[key];
-                    const occupiedBy = plan[d]?.[mm.id]?.recipeId;
-                    const occupiedOther = occupiedBy && occupiedBy !== r.id;
-                    return (
-                      <button key={key} onClick={() => setAddSlots((p) => ({ ...p, [key]: !p[key] }))} title={occupiedOther ? "This slot has another meal — adding will replace it" : ""} style={{
-                        padding: "8px 4px", borderRadius: 7, fontSize: 11, cursor: "pointer", fontWeight: 600,
-                        border: `1px solid ${on ? C.sage : C.line}`,
-                        background: on ? C.sage : (occupiedOther ? "#FDF6E7" : C.cream),
-                        color: on ? "#fff" : (occupiedOther ? C.amber : C.sub),
-                      }}>{on ? "✓" : (occupiedOther ? "•" : "+")}</button>
-                    );
-                  })}
-                </React.Fragment>
+                <button key={mm.id} onClick={() => setAddingSavedFor({ recipeId: r.id, meal: mm.id })} style={{
+                  padding: "5px 12px", borderRadius: 8, fontSize: 12, cursor: "pointer", fontWeight: 500,
+                  border: `1px solid ${addingSavedFor.meal === mm.id ? C.sage : C.line}`,
+                  background: addingSavedFor.meal === mm.id ? C.sage : C.cream, color: addingSavedFor.meal === mm.id ? "#fff" : C.ink,
+                }}>{mm.label}</button>
               ))}
             </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <button onClick={() => addRecipeToSlots(r, selected)} disabled={!selected.length} style={{
-                display: "flex", alignItems: "center", gap: 6, padding: "8px 16px", borderRadius: 9, border: "none",
-                background: selected.length ? C.sage : C.line, color: selected.length ? "#fff" : C.sub,
-                fontSize: 13, fontWeight: 700, cursor: selected.length ? "pointer" : "default",
-              }}><CalendarPlus size={15} /> Add to {selected.length || ""} {selected.length === 1 ? "slot" : "slots"}</button>
-              <button onClick={() => { setAddingSavedFor(null); setAddSlots({}); }} style={{ padding: "8px 14px", borderRadius: 9, border: `1px solid ${C.line}`, background: "transparent", color: C.sub, fontSize: 13, cursor: "pointer" }}>Cancel</button>
-              {selected.length > 0 && <span style={{ fontSize: 11, color: C.sub }}>• = slot has another meal (will replace)</span>}
+            <div style={{ fontSize: 12, color: C.sub, marginBottom: 6 }}>Add to which day?</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {DAYS.map((d) => (
+                <button key={d} onClick={() => { addRecipeToSlot(r, d, addingSavedFor.meal); setAddingSavedFor(null); setTab("plan"); }} style={{ padding: "5px 10px", borderRadius: 8, border: `1px solid ${C.line}`, background: C.cream, fontSize: 12, cursor: "pointer" }}>{d.slice(0, 3)}</button>
+              ))}
+              <button onClick={() => setAddingSavedFor(null)} style={{ padding: "5px 10px", borderRadius: 8, border: "none", background: "transparent", color: C.sub, fontSize: 12, cursor: "pointer" }}>cancel</button>
             </div>
           </div>
-          );
-        })()}
+        )}
       </div>
     );
   }
 
-  if (!loaded) return <div style={{ padding: 40, fontFamily: uiFont, color: "#7A7264" }}>Loading your kitchen…</div>;
-
-  const loadFailed = supabase && household && loaded && !loadOk;
+  if (!loaded) return <div style={{ padding: 40, fontFamily: uiFont, color: "#7A7264" }}>Loading your kitchen\u2026</div>;
 
   return (
     <div style={{ fontFamily: "Georgia, serif", background: C.bg, minHeight: "100vh", color: C.ink }}>
@@ -1360,7 +1337,7 @@ export default function MealPlanner() {
                     value={codeInput}
                     onChange={(e) => setCodeInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && joinHousehold(codeInput)}
-                    placeholder="switch to another code…"
+                    placeholder="switch to another code\u2026"
                     style={{ width: "100%", padding: "9px 11px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13, background: C.bg, marginBottom: 8 }}
                   />
                   <button onClick={() => joinHousehold(codeInput)} disabled={!normalizeCode(codeInput)} style={{
@@ -1376,7 +1353,7 @@ export default function MealPlanner() {
                       width: "100%", padding: "9px", background: C.clay, color: "#fff", border: "none", borderRadius: 8,
                       fontSize: 13, fontWeight: 600, cursor: updating ? "wait" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
                     }}>
-                      <RefreshCw size={14} /> {updating ? "Updating…" : "Update app to latest"}
+                      <RefreshCw size={14} /> {updating ? "Updating\u2026" : "Update app to latest"}
                     </button>
                     <div style={{ fontSize: 11, color: C.sub, marginTop: 6, lineHeight: 1.4 }}>Use this if new features aren't showing up.</div>
                   </div>
@@ -1385,15 +1362,6 @@ export default function MealPlanner() {
             </div>
           )}
         </div>
-
-        {/* Load-failed banner — data is safe, just couldn't fetch */}
-        {loadFailed && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, background: "#FBE9E7", border: "1px solid #B4442E", borderRadius: 12, padding: "12px 16px", margin: "18px 0", fontFamily: uiFont, fontSize: 14, flexWrap: "wrap" }}>
-            <AlertTriangle size={18} color="#B4442E" />
-            <span style={{ flex: 1 }}>Couldn't load your saved data (connection issue). Your data is safe — nothing has been changed or saved over. Reload to try again.</span>
-            <button onClick={() => window.location.reload()} style={{ padding: "6px 14px", background: "#B4442E", color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Reload</button>
-          </div>
-        )}
 
         {/* Low-stock banner */}
         {lowStock.length > 0 && (
@@ -1452,7 +1420,7 @@ export default function MealPlanner() {
             {prefsOpen && (
               <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 14, padding: 18, marginBottom: 16, fontFamily: uiFont }}>
                 <p style={{ margin: "0 0 14px", fontSize: 13, color: C.sub }}>
-                  The assistant uses these on every request — it'll steer toward what you like and never suggest what you avoid.
+                  The assistant uses these on every request \u2014 it'll steer toward what you like and never suggest what you avoid.
                 </p>
 
                 <label style={prefLabel(C)}>Diet</label>
@@ -1478,7 +1446,7 @@ export default function MealPlanner() {
 
                 <label style={prefLabel(C)}>Notes for the assistant</label>
                 <textarea value={prefsDraft.notes} onChange={(e) => setPrefsDraft({ ...prefsDraft, notes: e.target.value })}
-                  placeholder="Anything else — e.g. prefer one-pot meals on weeknights, cooking for 2 adults + 2 kids, love Mediterranean flavors"
+                  placeholder="Anything else \u2014 e.g. prefer one-pot meals on weeknights, cooking for 2 adults + 2 kids, love Mediterranean flavors"
                   rows={3}
                   style={{ ...inp(C, "1 1 100%"), width: "100%", resize: "vertical", fontFamily: uiFont, marginBottom: 16 }} />
 
@@ -1541,7 +1509,7 @@ export default function MealPlanner() {
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                           <div>
                             <div style={{ fontWeight: 700, fontSize: 15 }}>{r.name}</div>
-                            <div style={{ fontSize: 12, color: C.sub, marginTop: 2 }}>{r.time} min · serves {r.servings} · {(r.tags || []).filter((t) => t !== "dinner").join(", ")}</div>
+                            <div style={{ fontSize: 12, color: C.sub, marginTop: 2 }}>{r.time} min \u00b7 serves {r.servings} \u00b7 {(r.tags || []).filter((t) => t !== "dinner").join(", ")}</div>
                           </div>
                           <button onClick={() => setViewRecipe(r)} style={{ fontSize: 12, color: C.sageD, background: "none", border: "none", cursor: "pointer", textDecoration: "underline", flexShrink: 0 }}>view</button>
                         </div>
@@ -1585,7 +1553,7 @@ export default function MealPlanner() {
                   </div>
                 ))}
 
-                {chatBusy && <div style={{ alignSelf: "flex-start", color: C.sub, fontSize: 13, fontStyle: "italic" }}>WeeklyForkast is thinking…</div>}
+                {chatBusy && <div style={{ alignSelf: "flex-start", color: C.sub, fontSize: 13, fontStyle: "italic" }}>WeeklyForkast is thinking\u2026</div>}
               </div>
 
               <div style={{ display: "flex", gap: 8, padding: 12, borderTop: `1px solid ${C.line}` }}>
@@ -1593,7 +1561,7 @@ export default function MealPlanner() {
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && sendChat()}
-                  placeholder="Ask for a recipe…"
+                  placeholder="Ask for a recipe\u2026"
                   disabled={chatBusy}
                   style={{ flex: 1, padding: "10px 14px", borderRadius: 10, border: `1px solid ${C.line}`, fontSize: 14, background: C.bg }}
                 />
@@ -1612,7 +1580,7 @@ export default function MealPlanner() {
             </p>
             {moving && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "#FBF1DC", border: `1px solid ${C.clay}`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontFamily: uiFont, fontSize: 14 }}>
-                <span>Moving a meal — tap where you want it.</span>
+                <span>Moving a meal \u2014 tap where you want it.</span>
                 <button onClick={() => setMoving(null)} style={{ background: "none", border: `1px solid ${C.clay}`, color: C.clay, borderRadius: 8, padding: "4px 12px", fontSize: 13, cursor: "pointer", fontWeight: 600 }}>Cancel</button>
               </div>
             )}
@@ -1670,8 +1638,8 @@ export default function MealPlanner() {
                                     {r.name}
                                   </div>
                                   <div style={{ fontFamily: uiFont, fontSize: 12, color: C.sub, marginTop: 1 }}>
-                                    {r.time} min · {defaultServings === (r.servings || defaultServings) ? `makes ${r.servings}` : `scaled to ${defaultServings}`}
-                                    {recipeUsage[r.id] > 1 && ` · eaten ${recipeUsage[r.id]} days (1 batch)`}
+                                    {r.time} min \u00b7 {defaultServings === (r.servings || defaultServings) ? `makes ${r.servings}` : `scaled to ${defaultServings}`}
+                                    {recipeUsage[r.id] > 1 && ` \u00b7 eaten ${recipeUsage[r.id]} days (1 batch)`}
                                   </div>
                                 </div>
                               </div>
@@ -1681,7 +1649,7 @@ export default function MealPlanner() {
                                   return (
                                     <button
                                       onClick={(e) => { e.stopPropagation(); cooked ? uncookRecipe(r.id) : cookMeal(r, slotKey); }}
-                                      title={cooked ? "Cooked — tap to unmark (won't restore pantry)" : "Cooked it — subtract one batch from pantry (marks all days with this meal)"}
+                                      title={cooked ? "Cooked \u2014 tap to unmark (won't restore pantry)" : "Cooked it \u2014 subtract one batch from pantry (marks all days with this meal)"}
                                       style={{ ...stepBtn(C), width: "auto", padding: "0 8px", gap: 4, fontSize: 12, fontWeight: 600, color: cooked ? "#fff" : C.sageD, background: cooked ? C.sage : C.cream, borderColor: cooked ? C.sage : C.line }}
                                     >
                                       {cooked ? <><Check size={13} /> Cooked</> : <><Utensils size={13} /> Cooked</>}
@@ -1690,7 +1658,7 @@ export default function MealPlanner() {
                                 })()}
                                 <button
                                   onClick={(e) => { e.stopPropagation(); savedIds.includes(r.id) ? unsaveRecipe(r.id) : saveRecipe(r); }}
-                                  title={savedIds.includes(r.id) ? "Saved to Recipes — tap to remove" : "Save to Recipes"}
+                                  title={savedIds.includes(r.id) ? "Saved to Recipes \u2014 tap to remove" : "Save to Recipes"}
                                   style={{ ...stepBtn(C), background: savedIds.includes(r.id) ? C.sage : C.cream, borderColor: savedIds.includes(r.id) ? C.sage : C.line }}
                                 >
                                   <Bookmark size={14} color={savedIds.includes(r.id) ? "#fff" : C.ink} fill={savedIds.includes(r.id) ? "#fff" : "none"} />
@@ -1700,7 +1668,7 @@ export default function MealPlanner() {
                             </>
                           ) : (
                             <span style={{ flex: "1 1 180px", color: isDropTarget ? C.sageD : C.sub, fontStyle: "italic", fontFamily: uiFont, fontSize: 13.5 }}>
-                              {highlight ? "Tap or drop here" : "Empty — add from chat"}
+                              {highlight ? "Tap or drop here" : "Empty \u2014 add from chat"}
                             </span>
                           )}
                         </div>
@@ -1729,7 +1697,7 @@ export default function MealPlanner() {
                       {(plan[day]?.snacks || []).map((sn, i) => (
                         <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, background: C.bg, border: `1px solid ${C.line}`, borderRadius: 20, padding: "5px 8px 5px 12px", fontFamily: uiFont }}>
                           <span style={{ fontSize: 13 }}>{sn.text}</span>
-                          <button onClick={() => toggleSnackBuy(day, i)} title={sn.buy ? "On grocery list — click to skip" : "Not on list — click to add"} style={{
+                          <button onClick={() => toggleSnackBuy(day, i)} title={sn.buy ? "On grocery list \u2014 click to skip" : "Not on list \u2014 click to add"} style={{
                             display: "flex", alignItems: "center", gap: 4, padding: "2px 8px", borderRadius: 12, border: "none", cursor: "pointer",
                             background: sn.buy ? C.sage : C.chip, color: sn.buy ? "#fff" : C.sub, fontSize: 11, fontWeight: 600,
                           }}>
@@ -1775,7 +1743,7 @@ export default function MealPlanner() {
                       <div key={a.id} style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                         <div style={{ flex: "1 1 180px" }}>
                           <div style={{ fontSize: 15, fontWeight: 600 }}>{a.label}</div>
-                          <div style={{ fontSize: 12.5, color: C.sub, marginTop: 2 }}>{mealCount} meals · {(a.grocery || []).length} grocery items</div>
+                          <div style={{ fontSize: 12.5, color: C.sub, marginTop: 2 }}>{mealCount} meals \u00b7 {(a.grocery || []).length} grocery items</div>
                         </div>
                         <button onClick={() => reloadArchive(a.id)} style={{
                           display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", background: C.sage, color: "#fff",
@@ -1802,14 +1770,14 @@ export default function MealPlanner() {
                 <Camera size={17} color={C.sageD} /> Add a recipe from a photo
               </div>
               <p style={{ fontSize: 13, color: C.sub, margin: "0 0 12px" }}>
-                Snap or upload a photo of a recipe card, cookbook page, or screenshot — it'll be read and saved to your library.
+                Snap or upload a photo of a recipe card, cookbook page, or screenshot \u2014 it'll be read and saved to your library.
               </p>
               <label style={{
                 display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 18px", borderRadius: 10,
                 background: parsing ? C.line : C.clay, color: parsing ? C.sub : "#fff", fontSize: 14, fontWeight: 600,
                 cursor: parsing ? "default" : "pointer",
               }}>
-                <Camera size={16} /> {parsing ? "Reading recipe…" : "Choose or take a photo"}
+                <Camera size={16} /> {parsing ? "Reading recipe\u2026" : "Choose or take a photo"}
                 <input type="file" accept="image/*" disabled={parsing}
                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; parseImageFile(f); }}
                   style={{ display: "none" }} />
@@ -1820,7 +1788,7 @@ export default function MealPlanner() {
             {/* Save from this week */}
             {weekRecipesUnsaved.length > 0 && (
               <div style={{ marginBottom: 18, fontFamily: uiFont }}>
-                <h3 style={{ fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD, marginBottom: 8 }}>In this week — not yet saved</h3>
+                <h3 style={{ fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD, marginBottom: 8 }}>In this week \u2014 not yet saved</h3>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {weekRecipesUnsaved.map((r) => (
                     <button key={r.id} onClick={() => saveRecipe(r)} style={{
@@ -1843,7 +1811,7 @@ export default function MealPlanner() {
 
             {catPickup && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: "#FBF1DC", border: `1px solid ${C.clay}`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontFamily: uiFont, fontSize: 14 }}>
-                <span>Categorizing — tap a category heading below to add/remove it.</span>
+                <span>Categorizing \u2014 tap a category heading below to add/remove it.</span>
                 <button onClick={() => setCatPickup(null)} style={{ background: "none", border: `1px solid ${C.clay}`, color: C.clay, borderRadius: 8, padding: "4px 12px", fontSize: 13, cursor: "pointer", fontWeight: 600 }}>Done</button>
               </div>
             )}
@@ -1891,7 +1859,7 @@ export default function MealPlanner() {
                       value={newCatInput}
                       onChange={(e) => setNewCatInput(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter") { addRecipeCat(newCatInput); setNewCatInput(""); } }}
-                      placeholder="New category…"
+                      placeholder="New category\u2026"
                       style={{ flex: "0 1 200px", padding: "9px 12px", borderRadius: 9, border: `1px solid ${C.line}`, fontSize: 14, background: C.cream }}
                     />
                     <button onClick={() => { addRecipeCat(newCatInput); setNewCatInput(""); }} disabled={!newCatInput.trim()} style={{
@@ -1925,15 +1893,18 @@ export default function MealPlanner() {
             ) : (
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, fontFamily: uiFont, flexWrap: "wrap", gap: 10 }}>
-                  <span style={{ fontSize: 14, color: C.sub }}>{totalNeeded} items · each recipe once, scaled to {defaultServings} servings · pantry deducted</span>
+                  <span style={{ fontSize: 14, color: C.sub }}>{totalNeeded} items \u00b7 each recipe once, scaled to {defaultServings} servings \u00b7 pantry deducted</span>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button onClick={() => { setShopChecked({}); setShopMode(true); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.clay, color: "#fff", border: "none", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
                       <ShoppingCart size={16} /> Shop
                     </button>
                     <button onClick={estimateCost} disabled={costEstimating} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.cream, color: C.ink, border: `1px solid ${C.line}`, borderRadius: 10, cursor: costEstimating ? "wait" : "pointer", fontSize: 14, fontWeight: 600, opacity: costEstimating ? .7 : 1 }}>
-                      <DollarSign size={16} /> {costEstimating ? "Estimating…" : "Estimate cost"}
+                      <DollarSign size={16} /> {costEstimating ? "Estimating\u2026" : "Estimate cost"}
                     </button>
-                    <button onClick={exportList} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.sage, color: "#fff", border: "none", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
+                    <button onClick={shareList} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.sage, color: "#fff", border: "none", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
+                      <Send size={16} /> Text list
+                    </button>
+                    <button onClick={exportList} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.cream, color: C.ink, border: `1px solid ${C.line}`, borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
                       <Download size={16} /> Export
                     </button>
                   </div>
@@ -1941,14 +1912,8 @@ export default function MealPlanner() {
                 {costError && <div style={{ fontFamily: uiFont, fontSize: 13, color: "#B4442E", marginBottom: 14 }}>Couldn't estimate: {costError}</div>}
                 {costEstimate !== null && (
                   <div style={{ display: "flex", alignItems: "baseline", gap: 10, background: "#F6F8F3", border: `1px solid ${C.sage}`, borderRadius: 12, padding: "12px 16px", marginBottom: 18, fontFamily: uiFont, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 22, fontWeight: 700, color: C.sageD }}>≈ ${costEstimate.toFixed(2)}</span>
-                    <span style={{ fontSize: 12.5, color: C.sub }}>rough estimate · average US prices, not your store or current sales</span>
-                  </div>
-                )}
-                {grocMergeFrom && (
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: "#FBF1DC", border: `1px solid ${C.clay}`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontFamily: uiFont, fontSize: 14 }}>
-                    <span>Merging <strong>{grocMergeFrom}</strong> — tap the item to combine it into (remembered for next time).</span>
-                    <button onClick={() => setGrocMergeFrom(null)} style={{ background: "none", border: `1px solid ${C.clay}`, color: C.clay, borderRadius: 8, padding: "4px 12px", fontSize: 13, cursor: "pointer", fontWeight: 600 }}>Cancel</button>
+                    <span style={{ fontSize: 22, fontWeight: 700, color: C.sageD }}>\u2248 ${costEstimate.toFixed(2)}</span>
+                    <span style={{ fontSize: 12.5, color: C.sub }}>rough estimate \u00b7 average US prices, not your store or current sales</span>
                   </div>
                 )}
                 {CAT_ORDER.map((cat) => {
@@ -1961,25 +1926,15 @@ export default function MealPlanner() {
                         {arr.map((n, i) => {
                           const key = norm(n.item) + n.unit;
                           const done = checked[key];
-                          const isMergeSource = grocMergeFrom && norm(grocMergeFrom) === norm(n.item);
-                          const isMergeTarget = grocMergeFrom && !isMergeSource;
                           return (
-                            <div key={key}
-                              onClick={() => { if (isMergeTarget) mergeGrocery(grocMergeFrom, n.item); else if (!grocMergeFrom) toggleCheck(key); }}
-                              style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: i ? `1px solid ${C.line}` : "none", cursor: "pointer", background: isMergeSource ? "#FBF1DC" : "transparent", outline: isMergeTarget ? `1px dashed ${C.sage}` : "none", outlineOffset: -3 }}>
-                              {!grocMergeFrom && <div style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, border: `2px solid ${done ? C.sage : C.line}`, background: done ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={14} color="#fff" />}</div>}
-                              <span style={{ flex: 1, fontFamily: uiFont, fontSize: 15, textDecoration: done && !grocMergeFrom ? "line-through" : "none", color: done && !grocMergeFrom ? C.sub : C.ink }}>
+                            <div key={key} onClick={() => toggleCheck(key)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: i ? `1px solid ${C.line}` : "none", cursor: "pointer" }}>
+                              <div style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, border: `2px solid ${done ? C.sage : C.line}`, background: done ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={14} color="#fff" />}</div>
+                              <span style={{ flex: 1, fontFamily: uiFont, fontSize: 15, textDecoration: done ? "line-through" : "none", color: done ? C.sub : C.ink }}>
                                 {n.isSnack ? n.item : <><strong style={{ fontWeight: 600 }}>{fmtGrocery(n.needQty, n.unit)}</strong> {n.item}</>}
-                                {isMergeTarget && <span style={{ color: C.sageD, fontSize: 12, marginLeft: 8 }}>· tap to merge here</span>}
                               </span>
-                              {!grocMergeFrom && !n.isSnack && (
-                                <>
-                                  <button onClick={(e) => { e.stopPropagation(); setGrocMergeFrom(n.item); }} title="Merge with another item (remembered)" style={{ flexShrink: 0, background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex", padding: 4 }}><GitMerge size={16} /></button>
-                                  <button onClick={(e) => { e.stopPropagation(); takeOffItem(n); }} title="I already have this — take it off and add to pantry" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "4px 10px", background: "transparent", border: `1px solid ${C.line}`, borderRadius: 14, color: C.sub, fontSize: 12, fontFamily: uiFont, cursor: "pointer", fontWeight: 600 }}>
-                                    <Check size={12} /> have it
-                                  </button>
-                                </>
-                              )}
+                              <button onClick={(e) => { e.stopPropagation(); takeOffItem(n); }} title="I already have this \u2014 take it off and add to pantry" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "4px 10px", background: "transparent", border: `1px solid ${C.line}`, borderRadius: 14, color: C.sub, fontSize: 12, fontFamily: uiFont, cursor: "pointer", fontWeight: 600 }}>
+                                <Check size={12} /> have it
+                              </button>
                             </div>
                           );
                         })}
@@ -1990,7 +1945,7 @@ export default function MealPlanner() {
               </>
             )}
 
-            {/* Extras — non-pantry add-ons */}
+            {/* Extras \u2014 non-pantry add-ons */}
             <div style={{ marginBottom: 22 }}>
               <h3 style={{ fontFamily: uiFont, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD, marginBottom: 8 }}>Extras</h3>
               {extras.length > 0 && (
@@ -1999,7 +1954,7 @@ export default function MealPlanner() {
                     <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: i ? `1px solid ${C.line}` : "none" }}>
                       <div onClick={() => toggleExtraDone(x.id)} style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, cursor: "pointer", border: `2px solid ${x.done ? C.sage : C.line}`, background: x.done ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{x.done && <Check size={14} color="#fff" />}</div>
                       <span onClick={() => toggleExtraDone(x.id)} style={{ flex: 1, fontFamily: uiFont, fontSize: 15, cursor: "pointer", textDecoration: x.done ? "line-through" : "none", color: x.done ? C.sub : C.ink }}>{x.text}</span>
-                      <button onClick={() => toggleExtraRecurring(x.id)} title={x.recurring ? "Recurring — kept each week. Tap to make one-time." : "One-time — clears next week. Tap to keep weekly."} style={{
+                      <button onClick={() => toggleExtraRecurring(x.id)} title={x.recurring ? "Recurring \u2014 kept each week. Tap to make one-time." : "One-time \u2014 clears next week. Tap to keep weekly."} style={{
                         flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "4px 10px", borderRadius: 14, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: uiFont,
                         border: `1px solid ${x.recurring ? C.sage : C.line}`, background: x.recurring ? C.sage : "transparent", color: x.recurring ? "#fff" : C.sub,
                       }}>
@@ -2041,14 +1996,14 @@ export default function MealPlanner() {
                 <Camera size={17} color={C.sageD} /> Scan a grocery receipt
               </div>
               <p style={{ fontSize: 13, color: C.sub, margin: "0 0 12px" }}>
-                Snap a photo of your receipt — the items will be read so you can review and add them to your pantry.
+                Snap a photo of your receipt \u2014 the items will be read so you can review and add them to your pantry.
               </p>
               <label style={{
                 display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 18px", borderRadius: 10,
                 background: receiptParsing ? C.line : C.clay, color: receiptParsing ? C.sub : "#fff", fontSize: 14, fontWeight: 600,
                 cursor: receiptParsing ? "default" : "pointer",
               }}>
-                <Camera size={16} /> {receiptParsing ? "Reading receipt…" : "Choose or take a photo"}
+                <Camera size={16} /> {receiptParsing ? "Reading receipt\u2026" : "Choose or take a photo"}
                 <input type="file" accept="image/*" disabled={receiptParsing}
                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; parseReceiptFile(f); }}
                   style={{ display: "none" }} />
@@ -2059,7 +2014,7 @@ export default function MealPlanner() {
               {receiptItems && (
                 <div style={{ marginTop: 16, borderTop: `1px solid ${C.line}`, paddingTop: 14 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
-                    <span style={{ fontSize: 13, color: C.sub }}>{receiptItems.filter((i) => i.include).length} of {receiptItems.length} selected · uncheck any you don't want, edit as needed</span>
+                    <span style={{ fontSize: 13, color: C.sub }}>{receiptItems.filter((i) => i.include).length} of {receiptItems.length} selected \u00b7 uncheck any you don't want, edit as needed</span>
                   </div>
                   <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
                     {receiptItems.map((it, idx) => (
@@ -2107,7 +2062,7 @@ export default function MealPlanner() {
                         onMouseEnter={(e) => (e.currentTarget.style.background = C.chip)}
                         onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}>
                         <span style={{ fontSize: 14 }}>{it.name}</span>
-                        <span style={{ fontSize: 11, color: C.sub }}>{CAT_LABEL[it.cat] || it.cat}{it.unit ? ` · ${it.unit}` : ""}</span>
+                        <span style={{ fontSize: 11, color: C.sub }}>{CAT_LABEL[it.cat] || it.cat}{it.unit ? ` \u00b7 ${it.unit}` : ""}</span>
                       </div>
                     ))}
                   </div>
@@ -2127,7 +2082,7 @@ export default function MealPlanner() {
               <>
                 {mergeFrom !== null && (
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "#FBF1DC", border: `1px solid ${C.clay}`, borderRadius: 10, padding: "10px 14px", marginBottom: 10, fontFamily: uiFont, fontSize: 14 }}>
-                    <span>Merging <strong>{inventory[mergeFrom]?.item}</strong> — tap the item to combine it into.</span>
+                    <span>Merging <strong>{inventory[mergeFrom]?.item}</strong> \u2014 tap the item to combine it into.</span>
                     <button onClick={() => setMergeFrom(null)} style={{ background: "none", border: `1px solid ${C.clay}`, color: C.clay, borderRadius: 8, padding: "4px 12px", fontSize: 13, cursor: "pointer", fontWeight: 600 }}>Cancel</button>
                   </div>
                 )}
@@ -2137,7 +2092,7 @@ export default function MealPlanner() {
                     <input
                       value={pantrySearch}
                       onChange={(e) => setPantrySearch(e.target.value)}
-                      placeholder="Search pantry…"
+                      placeholder="Search pantry\u2026"
                       style={{ width: "100%", padding: "9px 12px 9px 34px", borderRadius: 9, border: `1px solid ${C.line}`, fontSize: 14, background: C.cream }}
                     />
                     {pantrySearch && (
@@ -2164,8 +2119,8 @@ export default function MealPlanner() {
                         style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: `1px solid ${C.line}`, fontFamily: uiFont, background: isMergeSource ? "#FBF1DC" : (low ? "#FDF6E7" : "transparent"), cursor: isMergeTarget ? "pointer" : "default", outline: isMergeTarget ? `1px dashed ${C.sage}` : "none", outlineOffset: -3 }}>
                         <span style={{ flex: 1, fontSize: 15 }}>
                           <strong style={{ fontWeight: 600 }}>{inv.qty}{inv.unit ? " " + inv.unit : ""}</strong> {inv.item}
-                          {low && <span style={{ color: C.amber, fontSize: 12, marginLeft: 8 }}>· low</span>}
-                          {isMergeTarget && <span style={{ color: C.sageD, fontSize: 12, marginLeft: 8 }}>· tap to merge here</span>}
+                          {low && <span style={{ color: C.amber, fontSize: 12, marginLeft: 8 }}>\u00b7 low</span>}
+                          {isMergeTarget && <span style={{ color: C.sageD, fontSize: 12, marginLeft: 8 }}>\u00b7 tap to merge here</span>}
                         </span>
                         {mergeFrom === null && (
                           <>
@@ -2175,7 +2130,7 @@ export default function MealPlanner() {
                             <button onClick={() => removeInventory(i)} title="Remove" style={{ background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex" }}><Trash2 size={17} /></button>
                           </>
                         )}
-                        {isMergeSource && <span style={{ fontSize: 12, color: C.clay, fontWeight: 600 }}>merging…</span>}
+                        {isMergeSource && <span style={{ fontSize: 12, color: C.clay, fontWeight: 600 }}>merging\u2026</span>}
                       </div>
                     );
                   })}
@@ -2270,7 +2225,7 @@ export default function MealPlanner() {
               </div>
             </div>
             <p style={{ fontFamily: uiFont, fontSize: 13, color: C.sub }}>
-              {viewRecipe.time} min · scaled to {defaultServings} {defaultServings === 1 ? "serving" : "servings"}
+              {viewRecipe.time} min \u00b7 scaled to {defaultServings} {defaultServings === 1 ? "serving" : "servings"}
               {scaled && <span style={{ color: C.clay }}> (recipe makes {baseServings})</span>}
             </p>
             <h3 style={{ fontFamily: uiFont, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD }}>Ingredients</h3>
@@ -2291,7 +2246,7 @@ export default function MealPlanner() {
         </div>
         );
       })()}
-      {/* Shopping mode — full-screen in-store checklist */}
+      {/* Shopping mode \u2014 full-screen in-store checklist */}
       {shopMode && (() => {
         const remaining = shoppingItems.filter((it) => !shopChecked[it.key]).length;
         const groups = {};
