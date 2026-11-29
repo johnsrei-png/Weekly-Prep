@@ -194,6 +194,7 @@ export default function MealPlanner() {
   const [parsing, setParsing] = useState(false);       // image parse in progress
   const [parseError, setParseError] = useState("");
   const [addingSavedFor, setAddingSavedFor] = useState(null); // {recipeId, meal} slot-pick in Recipes tab
+  const [pickDays, setPickDays] = useState([]); // days selected in the multi-day add picker
   const [receiptParsing, setReceiptParsing] = useState(false);
   const [receiptError, setReceiptError] = useState("");
   const [receiptItems, setReceiptItems] = useState(null);     // [{item, qty, unit, include}] pending review
@@ -372,6 +373,24 @@ export default function MealPlanner() {
       [day]: { ...(prev[day] || {}), [meal]: { recipeId: recipe.id, servings: recipe.servings || defaultServings } },
     }));
     setAddingFor(null);
+  }
+
+  // Assign one recipe to the same meal slot on several days at once.
+  function addRecipeToDays(recipe, days, meal) {
+    if (!days || !days.length) return;
+    setRecipes((prev) => (prev.find((r) => r.id === recipe.id) ? prev : [recipe, ...prev]));
+    setPlan((prev) => {
+      const next = { ...prev };
+      days.forEach((day) => {
+        next[day] = { ...(prev[day] || {}), [meal]: { recipeId: recipe.id, servings: recipe.servings || defaultServings } };
+      });
+      return next;
+    });
+    setAddingFor(null);
+    setPickDays([]);
+  }
+  function togglePickDay(d) {
+    setPickDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : DAYS.filter((x) => x === d || prev.includes(x))));
   }
 
   // Move (swap) a meal between two slots, each identified as "day|meal".
@@ -1274,7 +1293,7 @@ export default function MealPlanner() {
               ...stepBtn(C), width: "auto", padding: "0 10px", height: 32, gap: 5, fontSize: 12, fontWeight: 600,
               background: pickedUp ? C.clay : C.cream, color: pickedUp ? "#fff" : C.sageD, borderColor: pickedUp ? C.clay : C.line,
             }}><FolderPlus size={14} /> {isMobile ? "" : "Categorize"}</button>
-            <button onClick={() => setAddingSavedFor(addingSavedFor?.recipeId === r.id ? null : { recipeId: r.id, meal: (r.tags || []).includes("breakfast") ? "breakfast" : (r.tags || []).includes("lunch") ? "lunch" : "dinner" })} style={{
+            <button onClick={() => { setPickDays([]); setAddingSavedFor(addingSavedFor?.recipeId === r.id ? null : { recipeId: r.id, meal: (r.tags || []).includes("breakfast") ? "breakfast" : (r.tags || []).includes("lunch") ? "lunch" : "dinner" }); }} style={{
               display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", background: C.sage, color: "#fff",
               border: "none", borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: "pointer",
             }}><CalendarPlus size={14} /> {isMobile ? "Add" : "Add to plan"}</button>
@@ -1296,12 +1315,20 @@ export default function MealPlanner() {
                 }}>{mm.label}</button>
               ))}
             </div>
-            <div style={{ fontSize: 12, color: C.sub, marginBottom: 6 }}>Add to which day?</div>
+            <div style={{ fontSize: 12, color: C.sub, marginBottom: 6 }}>Add to which days? <span style={{ opacity: 0.8 }}>(tap all that apply)</span></div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {DAYS.map((d) => (
-                <button key={d} onClick={() => { addRecipeToSlot(r, d, addingSavedFor.meal); setAddingSavedFor(null); setTab("plan"); }} style={{ padding: "5px 10px", borderRadius: 8, border: `1px solid ${C.line}`, background: C.cream, fontSize: 12, cursor: "pointer" }}>{d.slice(0, 3)}</button>
-              ))}
-              <button onClick={() => setAddingSavedFor(null)} style={{ padding: "5px 10px", borderRadius: 8, border: "none", background: "transparent", color: C.sub, fontSize: 12, cursor: "pointer" }}>cancel</button>
+              {DAYS.map((d) => {
+                const on = pickDays.includes(d);
+                const filled = !!plan[d]?.[addingSavedFor.meal];
+                return (
+                  <button key={d} onClick={() => togglePickDay(d)} title={filled ? "Already has a meal \u2014 will be replaced" : ""} style={{ padding: "5px 10px", borderRadius: 8, border: `1px solid ${on ? C.sage : C.line}`, background: on ? C.sage : C.cream, color: on ? "#fff" : C.ink, fontSize: 12, fontWeight: on ? 600 : 400, cursor: "pointer" }}>{d.slice(0, 3)}{filled ? " \u2022" : ""}</button>
+                );
+              })}
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <button disabled={!pickDays.length} onClick={() => { addRecipeToDays(r, pickDays, addingSavedFor.meal); setAddingSavedFor(null); setTab("plan"); }} style={{ padding: "7px 14px", borderRadius: 9, border: "none", background: pickDays.length ? C.sage : C.line, color: "#fff", fontSize: 13, fontWeight: 600, cursor: pickDays.length ? "pointer" : "default" }}>{pickDays.length ? `Add to ${pickDays.length} day${pickDays.length > 1 ? "s" : ""}` : "Pick days"}</button>
+              <button onClick={() => setPickDays(pickDays.length === DAYS.length ? [] : [...DAYS])} style={{ padding: "5px 10px", borderRadius: 8, border: `1px solid ${C.line}`, background: "transparent", color: C.sub, fontSize: 12, cursor: "pointer" }}>{pickDays.length === DAYS.length ? "clear" : "all week"}</button>
+              <button onClick={() => { setPickDays([]); setAddingSavedFor(null); }} style={{ padding: "5px 10px", borderRadius: 8, border: "none", background: "transparent", color: C.sub, fontSize: 12, cursor: "pointer" }}>cancel</button>
             </div>
           </div>
         )}
@@ -1525,17 +1552,25 @@ export default function MealPlanner() {
                                 }}>{m.label}</button>
                               ))}
                             </div>
-                            <div style={{ fontSize: 12, color: C.sub, marginBottom: 6 }}>Add {MEALS.find((m) => m.id === addMeal)?.label.toLowerCase()} to which day?</div>
+                            <div style={{ fontSize: 12, color: C.sub, marginBottom: 6 }}>Add {MEALS.find((m) => m.id === addMeal)?.label.toLowerCase()} to which days? <span style={{ opacity: 0.8 }}>(tap all that apply)</span></div>
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                              {DAYS.map((d) => (
-                                <button key={d} onClick={() => addRecipeToSlot(r, d, addMeal)} style={{ padding: "5px 10px", borderRadius: 8, border: `1px solid ${C.line}`, background: C.cream, fontSize: 12, cursor: "pointer" }}>{d.slice(0, 3)}</button>
-                              ))}
-                              <button onClick={() => setAddingFor(null)} style={{ padding: "5px 10px", borderRadius: 8, border: "none", background: "transparent", color: C.sub, fontSize: 12, cursor: "pointer" }}>cancel</button>
+                              {DAYS.map((d) => {
+                const on = pickDays.includes(d);
+                const filled = !!plan[d]?.[addMeal];
+                return (
+                  <button key={d} onClick={() => togglePickDay(d)} title={filled ? "Already has a meal \u2014 will be replaced" : ""} style={{ padding: "5px 10px", borderRadius: 8, border: `1px solid ${on ? C.sage : C.line}`, background: on ? C.sage : C.cream, color: on ? "#fff" : C.ink, fontSize: 12, fontWeight: on ? 600 : 400, cursor: "pointer" }}>{d.slice(0, 3)}{filled ? " \u2022" : ""}</button>
+                );
+              })}
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <button disabled={!pickDays.length} onClick={() => { addRecipeToDays(r, pickDays, addMeal); }} style={{ padding: "7px 14px", borderRadius: 9, border: "none", background: pickDays.length ? C.sage : C.line, color: "#fff", fontSize: 13, fontWeight: 600, cursor: pickDays.length ? "pointer" : "default" }}>{pickDays.length ? `Add to ${pickDays.length} day${pickDays.length > 1 ? "s" : ""}` : "Pick days"}</button>
+              <button onClick={() => setPickDays(pickDays.length === DAYS.length ? [] : [...DAYS])} style={{ padding: "5px 10px", borderRadius: 8, border: `1px solid ${C.line}`, background: "transparent", color: C.sub, fontSize: 12, cursor: "pointer" }}>{pickDays.length === DAYS.length ? "clear" : "all week"}</button>
+              <button onClick={() => { setPickDays([]); setAddingFor(null); }} style={{ padding: "5px 10px", borderRadius: 8, border: "none", background: "transparent", color: C.sub, fontSize: 12, cursor: "pointer" }}>cancel</button>
                             </div>
                           </div>
                         ) : (
                           <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
-                            <button onClick={() => { setAddingFor(r.id); setAddMeal((r.tags || []).includes("breakfast") ? "breakfast" : "dinner"); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", background: C.sage, color: "#fff", border: "none", borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+                            <button onClick={() => { setPickDays([]); setAddingFor(r.id); setAddMeal((r.tags || []).includes("breakfast") ? "breakfast" : "dinner"); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", background: C.sage, color: "#fff", border: "none", borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                               <CalendarPlus size={14} /> Add to plan
                             </button>
                             <button onClick={() => savedIds.includes(r.id) ? unsaveRecipe(r.id) : saveRecipe(r)} style={{
