@@ -102,6 +102,12 @@ function fmtGrocery(qty, unit) {
   return `${fmtQty(qty)}${unit ? " " + unit : ""}`;
 }
 
+// Quantity text for a grocery line, including combined parts ("1 bunch + 3").
+function fmtNeed(n) {
+  if (n.parts && n.parts.length > 1) return n.parts.map((p) => fmtGrocery(p.qty, p.unit)).join(" + ");
+  return fmtGrocery(n.needQty, n.unit);
+}
+
 // Read an image file, downscale it (max ~1600px long edge) and re-encode as
 // JPEG so uploads stay small and reliable. Returns { base64, mediaType }.
 // Falls back to the raw file if anything goes wrong.
@@ -160,6 +166,10 @@ export default function MealPlanner() {
   const [inventory, setInventory] = useState([]); // [{item, qty, unit, lowAt}]
   const [checked, setChecked] = useState({});
   const [tripHidden, setTripHidden] = useState([]);  // item keys taken off for this shopping trip only
+  const [groceryMerges, setGroceryMerges] = useState({}); // {sourceNameNorm: {item, cat}} grocery items combined into another
+  const [gMergeFrom, setGMergeFrom] = useState(null);           // grocery item picked up to merge into another
+  const [loadError, setLoadError] = useState(null);           // set when saved data couldn't be loaded
+  const [loadTick, setLoadTick] = useState(0);                // bump to retry loading
   const [extras, setExtras] = useState([]);          // [{id, text, recurring, done}] non-pantry grocery add-ons
   const [ratings, setRatings] = useState({});        // recipeId -> 1..5 stars
   const [recipeCats, setRecipeCats] = useState(["Breakfast", "Lunch", "Dinner", "Snacks"]); // customizable category names
@@ -245,14 +255,26 @@ export default function MealPlanner() {
     setRatings(s.ratings || {});
     if (s.recipeCats) setRecipeCats(s.recipeCats);
     setRecipeCatMap(s.recipeCatMap || {});
+    setGroceryMerges(s.groceryMerges || {});
   }
 
   useEffect(() => {
     (async () => {
       setLoaded(false);
+      setLoadError(null);
       if (supabase) {
         if (!household) { setLoaded(true); return; } // wait for a code
-        const { data } = await supabase.from("meal_planner").select("*").eq("device_id", household).maybeSingle();
+        // Safety: if the load fails, stay "not loaded" so the autosave never
+        // writes an empty kitchen over the real saved data.
+        let data = null;
+        try {
+          const res = await supabase.from("meal_planner").select("*").eq("device_id", household).maybeSingle();
+          if (res.error) throw res.error;
+          data = res.data;
+        } catch (e) {
+          setLoadError(String(e?.message || e || "Couldn't reach saved data"));
+          return;
+        }
         if (data?.state) applyState(data.state);
       } else {
         const raw = localStorage.getItem("wt_state");
@@ -260,19 +282,19 @@ export default function MealPlanner() {
       }
       setLoaded(true);
     })();
-  }, [household]);
+  }, [household, loadTick]);
 
   // ---- Persist on any change ----------------------------------------------
   useEffect(() => {
     if (!loaded) return;
-    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap };
+    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges };
     if (supabase) {
       if (!household) return;
       supabase.from("meal_planner").upsert({ device_id: household, state, updated_at: new Date().toISOString() }).then(() => {});
     } else {
       localStorage.setItem("wt_state", JSON.stringify(state));
     }
-  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, loaded, household]);
+  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, loaded, household]);
 
   const filteredRecipes = useMemo(() => {
     if (diet === "anything") return recipes;
@@ -492,7 +514,7 @@ export default function MealPlanner() {
     // 1) Flush current state to Supabase and wait for confirmation.
     try {
       if (supabase && household) {
-        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap };
+        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges };
         const { error } = await supabase.from("meal_planner").upsert({ device_id: household, state, updated_at: new Date().toISOString() });
         if (error) throw error;
       }
@@ -551,14 +573,16 @@ export default function MealPlanner() {
       const r = recipes.find((x) => x.id === rid);
       if (!r) return;
       const scale = defaultServings / (r.servings || 1);   // match the popup's scaling
-      r.ingredients.forEach((ing) => {
+      r.ingredients.forEach((ing0) => {
+        const tgt = groceryMerges[norm(ing0.item)];   // user-merged into another grocery item?
+        const ing = tgt ? { ...ing0, item: tgt.item, cat: tgt.cat || ing0.cat } : ing0;
         const key = norm(ing.item) + "|" + ing.unit;
         if (!map[key]) map[key] = { ...ing, qty: 0 };
         map[key].qty += ing.qty * scale;   // one batch, scaled to the chosen serving size
       });
     });
     return Object.values(map);
-  }, [plan, recipes, defaultServings]);
+  }, [plan, recipes, defaultServings, groceryMerges]);
 
   // How many day-slots each recipe fills this week (for the "cooked once, eaten N days" note)
   const recipeUsage = useMemo(() => {
@@ -627,7 +651,7 @@ export default function MealPlanner() {
   const groceryList = useMemo(() => {
     const invMap = {};
     inventory.forEach((inv) => { invMap[norm(inv.item)] = inv; });
-    const needed = aggregated.map((ing) => {
+    const neededRaw = aggregated.map((ing) => {
       const have = invMap[norm(ing.item)];
       let needQty = ing.qty;
       if (have) {
@@ -644,6 +668,29 @@ export default function MealPlanner() {
       }
       return { ...ing, needQty, have: !!have };
     }).filter((x) => x.needQty > 0.01);
+
+    // Combine lines that share a name (e.g. after a merge, or "2 cups milk" +
+    // "3 tbsp milk") into one entry. Compatible units are added together;
+    // incompatible ones are kept side by side ("1 bunch + 3").
+    const combinedMap = {};
+    const needed = [];
+    neededRaw.forEach((n) => {
+      const k = norm(n.item);
+      const ex = combinedMap[k];
+      if (!ex) {
+        const e = { ...n, parts: [{ qty: n.needQty, unit: n.unit || "" }] };
+        combinedMap[k] = e; needed.push(e); return;
+      }
+      const nb = toBase(n.needQty, n.unit);
+      let added = false;
+      for (const part of ex.parts) {
+        if ((part.unit || "").toLowerCase() === (n.unit || "").toLowerCase()) { part.qty += n.needQty; added = true; break; }
+        const pb = toBase(1, part.unit);
+        if (pb.base === nb.base && pb.base !== "count") { part.qty += nb.val / pb.val; added = true; break; }
+      }
+      if (!added) ex.parts.push({ qty: n.needQty, unit: n.unit || "" });
+      ex.needQty = ex.parts[0].qty; ex.unit = ex.parts[0].unit;
+    });
 
     const byCat = {};
     needed.forEach((n) => { (byCat[n.cat] ||= []).push(n); });
@@ -683,7 +730,7 @@ export default function MealPlanner() {
     const out = [];
     CAT_ORDER.forEach((cat) => {
       (groceryList[cat] || []).forEach((n) => {
-        out.push({ key: "g:" + norm(n.item) + (n.unit || ""), label: n.isSnack ? n.item : `${fmtGrocery(n.needQty, n.unit)} ${n.item}`, group: CAT_LABEL[cat] });
+        out.push({ key: "g:" + norm(n.item) + (n.unit || ""), label: n.isSnack ? n.item : `${fmtNeed(n)} ${n.item}`, group: CAT_LABEL[cat] });
       });
     });
     extras.forEach((x) => out.push({ key: "x:" + x.id, label: x.text, group: "Extras" }));
@@ -846,6 +893,34 @@ export default function MealPlanner() {
     const key = norm(n.item) + "|" + (n.unit || "");
     setTripHidden((prev) => (prev.includes(key) ? prev : [...prev, key]));
   }
+
+  // ---- Grocery merges -------------------------------------------------------
+  // Merge one grocery item into another (e.g. "scallions" into "green onions").
+  // Remembered, so the same ingredients stay combined in future weeks.
+  function mergeGroceryInto(src, tgt) {
+    const s = norm(src.item), t = norm(tgt.item);
+    setGMergeFrom(null);
+    if (!s || s === t) return;
+    setGroceryMerges((prev) => {
+      const next = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        next[k] = norm(v.item) === s ? { item: tgt.item, cat: tgt.cat } : v; // re-point anything already merged into src
+      });
+      next[s] = { item: tgt.item, cat: tgt.cat };
+      delete next[t];
+      return next;
+    });
+    setChecked({});
+  }
+  function unmergeGrocery(srcKey) {
+    setGroceryMerges((prev) => { const next = { ...prev }; delete next[srcKey]; return next; });
+    setChecked({});
+  }
+  const mergedSources = useMemo(() => {
+    const m = {};
+    Object.entries(groceryMerges).forEach(([k, v]) => { (m[norm(v.item)] ||= []).push(k); });
+    return m;
+  }, [groceryMerges]);
 
   // ---- Week archive ------------------------------------------------------
   function planIsEmpty() {
@@ -1140,7 +1215,7 @@ export default function MealPlanner() {
       const arr = groceryList[cat];
       if (!arr?.length) return;
       txt += CAT_LABEL[cat].toUpperCase() + "\n";
-      arr.forEach((n) => { txt += n.isSnack ? `  [ ] ${n.item}\n` : `  [ ] ${fmtGrocery(n.needQty, n.unit)} ${n.item}\n`; });
+      arr.forEach((n) => { txt += n.isSnack ? `  [ ] ${n.item}\n` : `  [ ] ${fmtNeed(n)} ${n.item}\n`; });
       txt += "\n";
     });
     if (extras.length) {
@@ -1162,7 +1237,7 @@ export default function MealPlanner() {
       const arr = groceryList[cat];
       if (!arr?.length) return;
       txt += CAT_LABEL[cat] + "\n";
-      arr.forEach((n) => { txt += n.isSnack ? `\u2022 ${n.item}\n` : `\u2022 ${fmtGrocery(n.needQty, n.unit)} ${n.item}\n`; });
+      arr.forEach((n) => { txt += n.isSnack ? `\u2022 ${n.item}\n` : `\u2022 ${fmtNeed(n)} ${n.item}\n`; });
       txt += "\n";
     });
     if (extras.length) {
@@ -1336,6 +1411,15 @@ export default function MealPlanner() {
     );
   }
 
+  if (!loaded && loadError) return (
+    <div style={{ padding: 40, fontFamily: uiFont, color: "#4A443A", maxWidth: 520, margin: "0 auto" }}>
+      <h2 style={{ fontFamily: "Georgia, serif", marginTop: 0 }}>Couldn't load your kitchen</h2>
+      <p style={{ lineHeight: 1.5 }}>WeeklyForkast couldn't reach your saved data, so it's paused instead of showing an empty kitchen. Nothing has been changed or overwritten.</p>
+      <p style={{ lineHeight: 1.5, fontSize: 14, color: "#7A7264" }}>If this keeps happening, check that your Supabase project isn't paused.</p>
+      <p style={{ fontSize: 12, color: "#9A9284", wordBreak: "break-word" }}>Details: {loadError}</p>
+      <button onClick={() => setLoadTick((t) => t + 1)} style={{ padding: "10px 18px", background: "#6B8F5E", color: "#fff", border: "none", borderRadius: 10, fontSize: 15, fontWeight: 600, cursor: "pointer" }}>Try again</button>
+    </div>
+  );
   if (!loaded) return <div style={{ padding: 40, fontFamily: uiFont, color: "#7A7264" }}>Loading your kitchen\u2026</div>;
 
   return (
@@ -1951,6 +2035,13 @@ export default function MealPlanner() {
                     <span style={{ fontSize: 12.5, color: C.sub }}>rough estimate \u00b7 average US prices, not your store or current sales</span>
                   </div>
                 )}
+                {gMergeFrom && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, background: "#F6F8F3", border: `1px solid ${C.sage}`, borderRadius: 12, padding: "10px 14px", marginBottom: 14, fontFamily: uiFont, fontSize: 14 }}>
+                    <GitMerge size={16} color={C.sageD} />
+                    <span style={{ flex: 1 }}>Tap the item to combine <strong>{gMergeFrom.item}</strong> into</span>
+                    <button onClick={() => setGMergeFrom(null)} style={{ background: "none", border: "none", color: C.sub, fontSize: 13, cursor: "pointer", textDecoration: "underline" }}>cancel</button>
+                  </div>
+                )}
                 {CAT_ORDER.map((cat) => {
                   const arr = groceryList[cat];
                   if (!arr?.length) return null;
@@ -1961,12 +2052,30 @@ export default function MealPlanner() {
                         {arr.map((n, i) => {
                           const key = norm(n.item) + n.unit;
                           const done = checked[key];
+                          const isSource = gMergeFrom && norm(gMergeFrom.item) === norm(n.item);
+                          const canTarget = gMergeFrom && !isSource && !n.isSnack;
+                          const sources = mergedSources[norm(n.item)] || [];
                           return (
-                            <div key={key} onClick={() => toggleCheck(key)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: i ? `1px solid ${C.line}` : "none", cursor: "pointer" }}>
+                            <div key={key} onClick={() => {
+                              if (gMergeFrom) { if (canTarget) mergeGroceryInto(gMergeFrom, n); else if (isSource) setGMergeFrom(null); return; }
+                              toggleCheck(key);
+                            }} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: i ? `1px solid ${C.line}` : "none", cursor: gMergeFrom && !canTarget && !isSource ? "default" : "pointer", background: isSource ? "#E9EFE4" : canTarget ? "#FBFAF6" : "transparent", opacity: gMergeFrom && !canTarget && !isSource ? 0.5 : 1 }}>
                               <div style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, border: `2px solid ${done ? C.sage : C.line}`, background: done ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={14} color="#fff" />}</div>
                               <span style={{ flex: 1, fontFamily: uiFont, fontSize: 15, textDecoration: done ? "line-through" : "none", color: done ? C.sub : C.ink }}>
-                                {n.isSnack ? n.item : <><strong style={{ fontWeight: 600 }}>{fmtGrocery(n.needQty, n.unit)}</strong> {n.item}</>}
+                                {n.isSnack ? n.item : <><strong style={{ fontWeight: 600 }}>{fmtNeed(n)}</strong> {n.item}</>}
+                                {sources.length > 0 && (
+                                  <span style={{ display: "block", fontSize: 12, color: C.sub, marginTop: 2, textDecoration: "none" }}>
+                                    includes {sources.map((sk, si) => (
+                                      <span key={sk}>{si ? ", " : ""}{sk}<button onClick={(e) => { e.stopPropagation(); unmergeGrocery(sk); }} title={`Split ${sk} back out`} style={{ background: "none", border: "none", padding: "0 2px", marginLeft: 2, color: C.sub, cursor: "pointer", fontSize: 12, verticalAlign: "baseline" }}>\u2715</button></span>
+                                    ))}
+                                  </span>
+                                )}
                               </span>
+                              {!n.isSnack && !gMergeFrom && (
+                                <button onClick={(e) => { e.stopPropagation(); setGMergeFrom(n); }} title="Merge this into another item" style={{ flexShrink: 0, display: "flex", alignItems: "center", padding: "4px 7px", background: "transparent", border: `1px solid ${C.line}`, borderRadius: 14, color: C.sub, cursor: "pointer" }}>
+                                  <GitMerge size={13} />
+                                </button>
+                              )}
                               <button onClick={(e) => { e.stopPropagation(); takeOffItem(n); }} title="I already have this \u2014 take it off and add to pantry" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "4px 10px", background: "transparent", border: `1px solid ${C.line}`, borderRadius: 14, color: C.sub, fontSize: 12, fontFamily: uiFont, cursor: "pointer", fontWeight: 600 }}>
                                 <Check size={12} /> have it
                               </button>
