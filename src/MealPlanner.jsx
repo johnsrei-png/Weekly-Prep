@@ -1672,9 +1672,10 @@ export default function MealPlanner() {
   // Design tokens. "sage" is the accent green (name kept from the old palette);
   // "clay" used to be orange and now maps to the same green for primary buttons.
   const C = {
-    bg: "#F4F5F2", ink: "#111814", sub: "#5C6760", line: "#E2E6E1",
-    sage: "#17804A", sageD: "#0F5E36", clay: "#17804A", cream: "#FFFFFF", chip: "#EDF0EC", amber: "#B45309",
-    tint: "#E6F3EB", warnBg: "#FEF5E7", warn: "#B45309", danger: "#B42318",
+    bg: "#F3F2F4", ink: "#18141F", sub: "#6E6A78", line: "#E6E4EA",
+    sage: "#00693E", sageD: "#00532F", clay: "#00693E", cream: "#FFFFFF", chip: "#F0EFF2", amber: "#B45309",
+    tint: "#E5F2EB", warnBg: "#FFF4DB", warn: "#9A5B00", danger: "#B42318",
+    cta: "#FFC84E", ctaD: "#F5B82E", ctaInk: "#18141F",   // yellow pill buttons with dark text
   };
   // Colored tags per meal type.
   const MEAL_TAG = {
@@ -1721,7 +1722,8 @@ export default function MealPlanner() {
     ["inventory", "Pantry", "Pantry", Package, 0],
   ];
 
-  const uiFont = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  const uiFont = "Figtree, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  const displayFont = "'DM Serif Display', Georgia, serif";
 
   // Household setup screen (only when Supabase is on and no code joined yet)
   if (supabase && !household) {
@@ -1856,17 +1858,17 @@ export default function MealPlanner() {
       <div style={{ position: "sticky", top: 0, zIndex: 35, background: "rgba(255,255,255,.92)", backdropFilter: "saturate(180%) blur(12px)", WebkitBackdropFilter: "saturate(180%) blur(12px)", borderBottom: `1px solid ${C.line}`, paddingTop: "env(safe-area-inset-top)" }}>
         <div style={{ maxWidth: 960, margin: "0 auto", padding: isMobile ? "10px 16px" : "0 24px", display: "flex", alignItems: "center", gap: isMobile ? 10 : 28 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 9, flexShrink: 0 }}>
-            <div style={{ background: C.sage, borderRadius: 9, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center" }}><Utensils size={17} color="#fff" strokeWidth={2.4} /></div>
-            <span style={{ fontSize: 18, fontWeight: 800, letterSpacing: "-0.03em" }}>WeeklyForkast</span>
+            <div style={{ background: C.cta, borderRadius: 999, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center" }}><Utensils size={16} color={C.ctaInk} strokeWidth={2.5} /></div>
+            <span style={{ fontFamily: displayFont, fontSize: 23, letterSpacing: "-0.01em", lineHeight: 1 }}>Weekly<span style={{ color: C.sage }}>Forkast</span></span>
           </div>
           {!isMobile && <nav style={{ display: "flex", gap: 26, alignSelf: "stretch" }}>{tabs.map(([id, , long, Icon, badge]) => tabBtn(id, long, Icon, badge))}</nav>}
           {supabase && (
             <div style={{ marginLeft: "auto", position: "relative" }}>
               <button onClick={() => setShowHousehold((v) => !v)} aria-label="Household settings" style={{
-                display: "flex", alignItems: "center", gap: 6, padding: "7px 10px", borderRadius: 999,
-                border: "none", background: C.chip, color: C.ink, fontSize: 13, cursor: "pointer", maxWidth: isMobile ? 150 : 220,
+                display: "flex", alignItems: "center", gap: 6, padding: "7px 13px", borderRadius: 999,
+                border: `1.5px solid ${C.ink}`, background: C.cream, color: C.ink, fontSize: 13, cursor: "pointer", maxWidth: isMobile ? 150 : 220,
               }}>
-                <Home size={15} color={C.sageD} /> <strong style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{household}</strong>
+                <Home size={15} color={C.ink} /> <strong style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{household}</strong>
                 <ChevronDown size={14} style={{ transform: showHousehold ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
               </button>
               {showHousehold && (
@@ -1925,7 +1927,7 @@ export default function MealPlanner() {
         {/* ---------------- PLAN ---------------- */}
         {tab === "plan" && (
           <div>
-            {/* Week header */}
+            {/* Week hero: green panel with the week, counts and actions */}
             {(() => {
               const monday = new Date(); monday.setHours(0, 0, 0, 0);
               monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (activeWeek === "next" ? 7 : 0));
@@ -1933,46 +1935,46 @@ export default function MealPlanner() {
               const md = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
               const meals = DAYS.reduce((n, d) => n + MEALS.filter((m) => plan[d]?.[m.id]).length, 0);
               const cookedN = DAYS.reduce((n, d) => n + MEALS.filter((m) => plan[d]?.[m.id]?.cooked).length, 0);
+              const ghost = (on) => ({ display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", borderRadius: 999, border: "1.5px solid rgba(255,255,255,.7)", background: on ? "rgba(255,255,255,.16)" : "transparent", color: "#fff", fontSize: 14, fontWeight: 700, cursor: "pointer" });
               return (
-                <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-                  <div>
-                    <h1 style={{ margin: 0, fontSize: isMobile ? 30 : 36, fontWeight: 800, letterSpacing: "-0.035em", lineHeight: 1.05 }}>{activeWeek === "next" ? "Next week" : "This week"}</h1>
-                    <div style={{ fontSize: 14, color: C.sub, marginTop: 6 }}>
-                      {md(monday)} – {md(sunday)} · {meals} meal{meals !== 1 ? "s" : ""}{cookedN ? ` · ${cookedN} cooked` : ""}
+                <div style={{ background: C.sage, color: "#fff", borderRadius: isMobile ? 20 : 24, padding: isMobile ? "22px 18px 18px" : "30px 32px 26px", marginBottom: 18, position: "relative", overflow: "hidden" }}>
+                  <div aria-hidden="true" style={{ position: "absolute", right: isMobile ? -70 : -60, top: isMobile ? -90 : -60, width: isMobile ? 170 : 220, height: isMobile ? 170 : 220, borderRadius: "50%", background: "rgba(255,200,78,.13)" }} />
+                  <div style={{ position: "relative", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: ".04em", color: C.cta, marginBottom: 6 }}>{md(monday)} – {md(sunday)}</div>
+                      <h1 style={{ margin: 0, fontSize: isMobile ? 40 : 52, lineHeight: 1 }}>
+                        {activeWeek === "next" ? "Next week" : "This week"}
+                      </h1>
+                      <div style={{ fontSize: 15, color: "rgba(255,255,255,.85)", marginTop: 8 }}>
+                        {meals ? `${meals} meal${meals !== 1 ? "s" : ""} planned${cookedN ? ` · ${cookedN} cooked` : ""}` : "Nothing planned yet"}
+                      </div>
+                    </div>
+                    <div role="tablist" style={{ display: "flex", background: "rgba(0,0,0,.18)", padding: 3, borderRadius: 999 }}>
+                      {[{ id: "this", label: "This week" }, { id: "next", label: "Next week" }].map((w) => {
+                        const active = activeWeek === w.id;
+                        return (
+                          <button key={w.id} role="tab" aria-selected={active} onClick={() => setActiveWeek(w.id)} style={{
+                            padding: "7px 14px", border: "none", borderRadius: 999, fontSize: 13.5, fontWeight: 700, cursor: "pointer",
+                            background: active ? "#fff" : "transparent", color: active ? C.sage : "rgba(255,255,255,.85)",
+                          }}>{w.label}</button>
+                        );
+                      })}
                     </div>
                   </div>
-                  <div role="tablist" style={{ display: "flex", background: C.chip, padding: 3, borderRadius: 10 }}>
-                    {[{ id: "this", label: "This week" }, { id: "next", label: "Next week" }].map((w) => {
-                      const active = activeWeek === w.id;
-                      return (
-                        <button key={w.id} role="tab" aria-selected={active} onClick={() => setActiveWeek(w.id)} style={{
-                          padding: "7px 14px", border: "none", borderRadius: 8, fontSize: 13.5, fontWeight: active ? 700 : 500, cursor: "pointer",
-                          background: active ? C.cream : "transparent", color: active ? C.ink : C.sub, boxShadow: active ? "0 1px 3px rgba(17,24,20,.12)" : "none",
-                        }}>{w.label}</button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Actions: one primary, the rest quiet */}
-            {(() => {
-              const quiet = (on) => ({ display: "flex", alignItems: "center", gap: 7, padding: "10px 14px", borderRadius: 10, border: "none", background: on ? C.tint : C.cream, color: on ? C.sageD : C.ink, fontSize: 14, fontWeight: 600, cursor: "pointer", boxShadow: on ? "none" : `inset 0 0 0 1px ${C.line}` });
-              return (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 18 }}>
-                  <button onClick={() => { setPlanOpen((o) => !o); setPlanError(""); }} style={{
-                    display: "flex", alignItems: "center", gap: 8, padding: "10px 16px", borderRadius: 10, border: "none",
-                    background: planOpen ? C.sageD : C.sage, color: "#fff", fontSize: 14.5, fontWeight: 700, cursor: "pointer", boxShadow: "0 1px 2px rgba(17,24,20,.15)",
-                  }}>
-                    <Sparkles size={16} /> Plan my week
-                  </button>
-                  <button onClick={togglePrepPanel} style={quiet(prepOpen)}><ClipboardList size={16} /> Prep plan</button>
-                  <button onClick={() => setPrefsOpen((o) => !o)} style={quiet(prefsOpen)}><SlidersHorizontal size={16} /> Preferences</button>
-                  <div style={{ display: "flex", alignItems: "center", gap: 2, marginLeft: isMobile ? 0 : "auto", background: C.cream, borderRadius: 10, boxShadow: `inset 0 0 0 1px ${C.line}`, padding: 3 }}>
-                    <button onClick={() => setDefaultServings(Math.max(1, defaultServings - 1))} aria-label="Fewer servings" style={{ width: 32, height: 32, border: "none", background: "transparent", borderRadius: 8, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.ink }}><Minus size={15} /></button>
-                    <span style={{ fontSize: 14, fontWeight: 600, padding: "0 4px", whiteSpace: "nowrap" }}>Serves {defaultServings}</span>
-                    <button onClick={() => setDefaultServings(defaultServings + 1)} aria-label="More servings" style={{ width: 32, height: 32, border: "none", background: "transparent", borderRadius: 8, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.ink }}><Plus size={15} /></button>
+                  <div style={{ position: "relative", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginTop: isMobile ? 18 : 22 }}>
+                    <button onClick={() => { setPlanOpen((o) => !o); setPlanError(""); }} style={{
+                      display: "flex", alignItems: "center", gap: 8, padding: "11px 20px", borderRadius: 999, border: "none",
+                      background: planOpen ? C.ctaD : C.cta, color: C.ctaInk, fontSize: 15, fontWeight: 800, cursor: "pointer",
+                    }}>
+                      <Sparkles size={16} /> Plan my week
+                    </button>
+                    <button onClick={togglePrepPanel} style={ghost(prepOpen)}><ClipboardList size={16} /> Prep plan</button>
+                    <button onClick={() => setPrefsOpen((o) => !o)} style={ghost(prefsOpen)}><SlidersHorizontal size={16} /> Preferences</button>
+                    <div style={{ display: "flex", alignItems: "center", gap: 2, marginLeft: isMobile ? 0 : "auto", border: "1.5px solid rgba(255,255,255,.7)", borderRadius: 999, padding: 2 }}>
+                      <button onClick={() => setDefaultServings(Math.max(1, defaultServings - 1))} aria-label="Fewer servings" style={{ width: 34, height: 34, border: "none", background: "transparent", borderRadius: 999, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff" }}><Minus size={15} /></button>
+                      <span style={{ fontSize: 14, fontWeight: 700, padding: "0 2px", whiteSpace: "nowrap" }}>Serves {defaultServings}</span>
+                      <button onClick={() => setDefaultServings(defaultServings + 1)} aria-label="More servings" style={{ width: 34, height: 34, border: "none", background: "transparent", borderRadius: 999, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff" }}><Plus size={15} /></button>
+                    </div>
                   </div>
                 </div>
               );
@@ -2319,8 +2321,8 @@ export default function MealPlanner() {
                   style={{ flex: 1, padding: "10px 14px", borderRadius: 10, border: `1px solid ${C.line}`, fontSize: 14, background: C.bg }}
                 />
                 <button onClick={() => sendChat()} disabled={chatBusy || !chatInput.trim()} style={{
-                  display: "flex", alignItems: "center", gap: 6, padding: "10px 16px", background: C.clay, color: "#fff",
-                  border: "none", borderRadius: 10, cursor: chatBusy ? "wait" : "pointer", fontSize: 14, fontWeight: 600,
+                  display: "flex", alignItems: "center", gap: 6, padding: "10px 18px", background: C.cta, color: C.ctaInk,
+                  border: "none", borderRadius: 999, cursor: chatBusy ? "wait" : "pointer", fontSize: 14, fontWeight: 800,
                   opacity: (chatBusy || !chatInput.trim()) ? .6 : 1,
                 }}>
                   <Send size={15} /> Send
@@ -2341,14 +2343,14 @@ export default function MealPlanner() {
                 monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (activeWeek === "next" ? 7 : 0));
                 const date = new Date(monday); date.setDate(monday.getDate() + di);
                 const isToday = date.toDateString() === new Date().toDateString();
-                const tagStyle = (id) => ({ display: "inline-block", width: isMobile ? 74 : 84, flexShrink: 0, textAlign: "center", padding: "4px 0", borderRadius: 6, fontSize: 10.5, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", background: MEAL_TAG[id].bg, color: MEAL_TAG[id].fg });
+                const tagStyle = () => ({ display: "inline-block", width: isMobile ? 74 : 92, flexShrink: 0, fontSize: 13, fontWeight: 600, color: C.sub });
                 const iconBtn = { width: 34, height: 34, border: "none", background: "transparent", borderRadius: 9, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.sub, flexShrink: 0 };
                 return (
-                <section key={day} style={{ background: C.cream, borderRadius: 16, boxShadow: isToday ? `0 0 0 2px ${C.sage}` : "0 1px 2px rgba(17,24,20,.06), 0 0 0 1px rgba(17,24,20,.04)", overflow: "hidden" }}>
-                  <div style={{ display: "flex", alignItems: "baseline", gap: 8, padding: isMobile ? "14px 14px 8px" : "16px 18px 8px" }}>
-                    <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, letterSpacing: "-0.02em" }}>{day}</h2>
-                    <span style={{ fontSize: 13, color: C.sub }}>{date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
-                    {isToday && <span style={{ marginLeft: "auto", fontSize: 11, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", color: "#fff", background: C.sage, borderRadius: 999, padding: "3px 9px" }}>Today</span>}
+                <section key={day} style={{ background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", overflow: "hidden" }}>
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: isMobile ? "16px 16px 10px" : "20px 22px 12px" }}>
+                    <h2 style={{ margin: 0, fontSize: isMobile ? 24 : 26, lineHeight: 1.1 }}>{day}</h2>
+                    <span style={{ fontSize: 14, color: C.sub }}>{date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+                    {isToday && <span style={{ marginLeft: "auto", alignSelf: "center", fontSize: 12, fontWeight: 800, color: C.ctaInk, background: C.cta, borderRadius: 999, padding: "4px 11px" }}>Today</span>}
                   </div>
                   <div>
                     {MEALS.map((m) => {
@@ -2370,7 +2372,7 @@ export default function MealPlanner() {
                           onClick={() => { if (moving) tapSlot(slotKey, !!r); }}
                           style={{
                             display: "flex", alignItems: "center", gap: isMobile ? 10 : 14, flexWrap: "nowrap",
-                            padding: isMobile ? "11px 14px" : "12px 18px", borderTop: `1px solid ${C.line}`,
+                            padding: isMobile ? "13px 16px" : "14px 22px", borderTop: `1px solid ${C.line}`,
                             background: highlight ? C.tint : (isPickedUp ? C.warnBg : "transparent"),
                             outline: highlight ? `2px dashed ${C.sage}` : "none", outlineOffset: -4,
                             cursor: isDropTarget ? "pointer" : "default", transition: "background .12s",
@@ -2383,8 +2385,8 @@ export default function MealPlanner() {
                                 <button
                                   onClick={(e) => { e.stopPropagation(); cooked ? uncookRecipe(r.id) : cookMeal(r, slotKey); }}
                                   title={cooked ? "Cooked — tap to unmark and put the ingredients back in the pantry" : "Mark cooked — takes one batch out of the pantry (marks every day with this meal)"}
-                                  style={{ display: "flex", alignItems: "center", gap: 5, height: 32, padding: "0 11px", borderRadius: 999, border: "none", cursor: "pointer", fontSize: 12.5, fontWeight: 700, marginRight: 4, whiteSpace: "nowrap",
-                                    background: cooked ? C.sage : C.chip, color: cooked ? "#fff" : C.ink }}
+                                  style={{ display: "flex", alignItems: "center", gap: 5, height: 32, padding: "0 13px", borderRadius: 999, cursor: "pointer", fontSize: 13, fontWeight: 700, marginRight: 4, whiteSpace: "nowrap",
+                                    border: `1.5px solid ${cooked ? C.sage : C.ink}`, background: cooked ? C.sage : "transparent", color: cooked ? "#fff" : C.ink }}
                                 >
                                   {cooked ? <><Check size={14} strokeWidth={3} /> Cooked</> : <><Utensils size={13} /> Mark cooked</>}
                                 </button>
@@ -2415,11 +2417,12 @@ export default function MealPlanner() {
                                 onClick={(e) => { e.stopPropagation(); if (moving) tapSlot(slotKey, true); else setViewRecipe(r); }}
                                 style={{ flex: "1 1 auto", minWidth: 0, cursor: "pointer", opacity: dragDay === slotKey ? .4 : 1 }}
                               >
-                                <div style={{ fontSize: 15.5, fontWeight: 650, letterSpacing: "-0.01em", display: "flex", alignItems: "center", gap: 7, color: cooked ? C.sub : C.ink, textDecoration: cooked ? "line-through" : "none", textDecorationColor: "rgba(17,24,20,.35)" }}>
+                                <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.005em", display: "flex", alignItems: "center", gap: 7, color: cooked ? C.sub : C.ink, textDecoration: cooked ? "line-through" : "none", textDecorationColor: "rgba(24,20,31,.35)" }}>
                                   {rColor && <span title="Same color = same batch" style={{ width: 8, height: 8, borderRadius: "50%", background: rColor, flexShrink: 0 }} />}
                                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: isMobile ? "normal" : "nowrap" }}>{r.name}</span>
                                 </div>
-                                <div style={{ fontSize: 12.5, color: C.sub, marginTop: 2 }}>
+                                <div style={{ fontSize: 13, color: C.sub, marginTop: 3 }}>
+                                  {ratings[r.id] ? <span style={{ color: C.ink, fontWeight: 700 }}>★ {ratings[r.id]} · </span> : null}
                                   {r.time} min · {defaultServings === (r.servings || defaultServings) ? `makes ${r.servings}` : `scaled to ${defaultServings}`}
                                   {recipeUsage[r.id] > 1 && ` · ${recipeUsage[r.id]} days`}
                                 </div>
@@ -2428,7 +2431,7 @@ export default function MealPlanner() {
                             if (isMobile) return (
                               <div style={{ width: "100%" }}>
                                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                                  <span style={{ ...tagStyle(m.id), width: "auto", padding: "4px 8px" }}>{m.label}</span>
+                                  <span style={{ ...tagStyle(m.id), width: "auto" }}>{m.label}</span>
                                   {actions}
                                 </div>
                                 {nameBlock}
@@ -2437,7 +2440,7 @@ export default function MealPlanner() {
                             return <><span style={tagStyle(m.id)}>{m.label}</span>{nameBlock}{actions}</>;
                           })()}
                           {r ? null : (
-                            <span style={{ flex: 1, color: isDropTarget ? C.sageD : "#9AA39D", fontSize: 14, fontWeight: isDropTarget ? 600 : 400 }}>
+                            <span style={{ flex: 1, color: isDropTarget ? C.sageD : "#A4A0AD", fontSize: 14, fontWeight: isDropTarget ? 600 : 400 }}>
                               {highlight ? "Move here" : "Nothing planned"}
                             </span>
                           )}
@@ -2447,7 +2450,7 @@ export default function MealPlanner() {
                   </div>
 
                   {/* Snacks for this day */}
-                  <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 10 : 14, flexWrap: "wrap", padding: isMobile ? "10px 14px 12px" : "10px 18px 14px", borderTop: `1px solid ${C.line}` }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 10 : 14, flexWrap: "wrap", padding: isMobile ? "12px 16px 14px" : "12px 22px 16px", borderTop: `1px solid ${C.line}` }}>
                     <span style={tagStyle("snacks")}>Snacks</span>
                     {(plan[day]?.snacks || []).map((sn, i) => (
                       <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: C.chip, borderRadius: 999, padding: "4px 6px 4px 11px", fontSize: 13 }}>
