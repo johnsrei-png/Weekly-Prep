@@ -3,20 +3,43 @@ import { createClient } from "@supabase/supabase-js";
 const url = import.meta.env.VITE_SUPABASE_URL;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
+// Opened from a password-reset email? (Read before Supabase consumes the link.)
+export const openedFromPasswordReset = typeof window !== "undefined" && /(^|[#&?])type=recovery(&|$)/.test(window.location.hash + window.location.search);
+
 // Without the env vars the app runs in local mode (data in this browser only).
 export const supabase = url && anonKey ? createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true } }) : null;
 
-// ---- Sign-in: email + 6-digit code ------------------------------------------------
-// The code arrives by email (Supabase's "Magic Link" / "Confirm signup" templates must
-// include {{ .Token }}). Typing a code works inside the installed phone app, unlike links.
-export async function sendSignInCode(email) {
-  const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true } });
-  if (error) throw error;
-}
-export async function verifySignInCode(email, code) {
-  const { data, error } = await supabase.auth.verifyOtp({ email: email.trim(), token: code.replace(/\s+/g, ""), type: "email" });
-  if (error) throw error;
+// ---- Sign-in: email + password ----------------------------------------------------
+// With "Confirm email" turned off in Supabase, sign-up signs you straight in (no email
+// needed). Forgot-password emails a reset link that opens the app's "new password" screen.
+const friendly = (e) => {
+  const m = e?.message || String(e || "");
+  if (/invalid login credentials/i.test(m)) return "That email and password don't match. Try again, or reset your password.";
+  if (/already registered|already been registered|user already exists/i.test(m)) return "There's already an account with that email. Sign in instead.";
+  if (/password should be at least|weak password/i.test(m)) return "Please use a longer password (at least 8 characters).";
+  if (/email not confirmed/i.test(m)) return "This account still needs its email confirmed. Turn off \"Confirm email\" in Supabase, or use the link in the email.";
+  if (/rate limit|too many|security purposes/i.test(m)) return "Too many tries. Wait a minute and try again.";
+  return m || "Something went wrong.";
+};
+export async function signInWithPassword(email, password) {
+  const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+  if (error) throw new Error(friendly(error));
   return data.session;
+}
+// Returns the session, or null if Supabase still requires email confirmation.
+export async function createAccount(email, password) {
+  const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
+  if (error) throw new Error(friendly(error));
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error(friendly({ message: "already registered" }));
+  return data.session;
+}
+export async function sendPasswordReset(email) {
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
+  if (error) throw new Error(friendly(error));
+}
+export async function setNewPassword(password) {
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) throw new Error(friendly(error));
 }
 export async function signOut() {
   await supabase.auth.signOut();

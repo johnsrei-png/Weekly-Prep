@@ -7,6 +7,7 @@ import { useKitchenState } from "./state/useKitchenState.jsx";
 import TopBar from "./components/TopBar.jsx";
 import BottomNav from "./components/BottomNav.jsx";
 import SignIn from "./components/SignIn.jsx";
+import NewPassword from "./components/NewPassword.jsx";
 import Onboarding from "./components/Onboarding.jsx";
 import RecipeModal from "./components/RecipeModal.jsx";
 import CookedNote from "./components/CookedNote.jsx";
@@ -21,13 +22,14 @@ import PantryTab from "./tabs/PantryTab.jsx";
 // the phone tab bar and the pop-ups. Screens live in src/tabs and src/components.
 export default function MealPlanner() {
   const kitchen = useKitchenState();
-  const { authReady, session, households, household, setHouseholdState, refreshHouseholds, signOutNow, loaded, loadError, setLoadTick, isMobile, isWide, tab, setTab, lowStock } = kitchen;
+  const { authReady, session, recovering, households, household, setHouseholdState, refreshHouseholds, signOutNow, loaded, loadError, setLoadTick, isMobile, isWide, tab, setTab, lowStock } = kitchen;
   return <KitchenContext.Provider value={kitchen}>{renderBody()}</KitchenContext.Provider>;
 
   function renderBody() {
     const loading = <div style={{ padding: 40, fontFamily: uiFont, color: C.sub }}>Loading your kitchen…</div>;
     if (supabase && !authReady) return loading;
     if (supabase && !session) return <SignIn />;
+    if (supabase && recovering) return <NewPassword />;
     if (supabase && households === null && !loadError) return loading;
     if (supabase && !household && !loadError) return <Onboarding />;
     if (!loaded && loadError) return (

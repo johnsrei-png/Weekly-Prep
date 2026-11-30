@@ -4,20 +4,49 @@ import { fakeSupabase, signIn, SB_APP } from "./fakeSupabase.js";
 
 const pantry = (items) => ({ inventory: items.map((item) => ({ item, qty: "1", unit: "", lowAt: "" })) });
 
-test("sign in with an email code; a wrong code shows an error", async ({ page }) => {
-  const db = await fakeSupabase(page);
+test("sign in with email + password; a wrong password shows an error", async ({ page }) => {
+  await fakeSupabase(page);
   await page.goto(SB_APP);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await page.getByLabel("Email").fill("reid@example.com");
-  await page.getByRole("button", { name: "Send my code" }).click();
-  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
-  expect(db.sentTo).toBe("reid@example.com");
-  await page.getByLabel("6-digit code").fill("999999");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("wrong or has expired");
-  await page.getByLabel("6-digit code").fill("123456");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await signIn(page, "reid@example.com", "wrong-password");
+  await expect(page.getByRole("alert")).toContainText("don't match");
+  await signIn(page);
   await expect(page.getByRole("heading", { name: "Set up your kitchen" })).toBeVisible();   // no households yet
+});
+
+test("create an account (and a friendly error if the email already has one)", async ({ page }) => {
+  const db = await fakeSupabase(page);
+  await page.goto(SB_APP);
+  await page.getByRole("tab", { name: "Create account" }).click();
+  await page.getByLabel("Email").fill("reid@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("short");
+  await expect(page.getByRole("button", { name: "Create account", exact: true }).last()).toBeDisabled();   // 8+ characters
+  await page.getByLabel("Password", { exact: true }).fill("longenough1");
+  await page.getByRole("button", { name: "Create account", exact: true }).last().click();
+  await expect(page.getByRole("alert")).toContainText("already an account");
+  await page.getByLabel("Email").fill("new@example.com");
+  await page.getByRole("button", { name: "Create account", exact: true }).last().click();
+  await expect(page.getByRole("heading", { name: "Set up your kitchen" })).toBeVisible();
+  expect(db.created).toBe("new@example.com");
+});
+
+test("forgot password: sends a reset email; the link opens a 'set a new password' screen", async ({ page }) => {
+  const db = await fakeSupabase(page);
+  await page.goto(SB_APP);
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  await page.getByLabel("Email").fill("reid@example.com");
+  await page.getByRole("button", { name: "Send reset link" }).click();
+  await expect(page.getByRole("status")).toContainText("reset link is on its way");
+  expect(db.resetFor).toBe("reid@example.com");
+
+  // Opening the emailed link (a fresh page load, like tapping the link in an email)
+  await page.goto("about:blank");
+  await page.goto(SB_APP + "#access_token=recovery-token&refresh_token=r1&expires_in=3600&expires_at=" + (Math.floor(Date.now() / 1000) + 3600) + "&token_type=bearer&type=recovery");
+  await expect(page.getByRole("heading", { name: "Set a new password" })).toBeVisible();
+  await page.getByLabel("New password").fill("brand-new-pass");
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect(page.getByRole("heading", { name: "Set up your kitchen" })).toBeVisible();
+  expect(db.newPassword).toBe("brand-new-pass");
 });
 
 test("bring over the old kitchen: its data comes along and loads before anything is saved", async ({ page }) => {
@@ -79,7 +108,7 @@ test("an invite link joins the household after signing in", async ({ page }) => 
     members: { [otherId]: [{ user_id: "someone-else", email: "partner@example.com", role: "owner" }] },
   });
   await page.goto(SB_APP + "?join=K7QX-2MPA");
-  await expect(page.getByText(/join the household you were invited to/)).toBeVisible();
+  await expect(page.getByText(/to join the household you were invited to/)).toBeVisible();
   await signIn(page);
   await expect(page.getByRole("button", { name: "Household settings" })).toContainText("Partner's kitchen");
   expect(db.members[otherId].map((m) => m.email)).toContain("reid@example.com");

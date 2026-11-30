@@ -60,13 +60,16 @@ Netlify auto-deploys from `main`.
 - `@playwright/test` is pinned to the preinstalled browser's version (1.63.0); don't bump it casually.
 
 ## Data
-- **Accounts (Supabase Auth, email + 6-digit code).** Households belong to their members (`supabase-accounts.sql`):
+- **Accounts (Supabase Auth, email + password).** Supabase's "Confirm email" is turned off, so sign-up needs no email
+  (email templates are locked without a custom SMTP sender). Forgot-password emails a reset link; the app spots
+  `type=recovery` in the link (`openedFromPasswordReset`) and shows `NewPassword`. A 6-digit email code could be added
+  later once a custom SMTP sender (e.g. Brevo) is set up. Households belong to their members (`supabase-accounts.sql`):
   tables `wf_households` (`state` jsonb, `name`, `invite_code`) and `wf_household_members` (`role` owner/member), with Row
   Level Security so people only see households they're in. Everything else goes through `wf_*` functions
   (`wf_my_households`, `wf_create_household`, `wf_claim_code` (brings a kitchen over from the old household-code table
   and deletes the old row), `wf_join`, `wf_invite_code`, `wf_new_invite`, `wf_members`, `wf_leave`, `wf_remove_member`,
   `wf_delete_account`, `wf_use_ai_member`). Client wrappers are in `src/supabase.js`.
-- Screens: `SignIn` -> `Onboarding` (bring over / join / start) -> the app; `HouseholdMenu` in the top bar. A
+- Screens: `SignIn` (sign in / create account / forgot) -> `Onboarding` (bring over / join / start) -> the app; `HouseholdMenu` in the top bar. A
   `?join=CODE` link is remembered through sign-in and joins automatically. The current household id is `household`;
   `fnHeaders()` sends `Authorization: Bearer <session token>` + `x-household: <id>` to the Netlify functions, and
   `guard()` checks membership with `wf_use_ai_member` as that person.

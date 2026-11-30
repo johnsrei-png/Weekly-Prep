@@ -3,8 +3,8 @@
 
 export const SB_APP = "http://localhost:4174/";
 
-export async function fakeSupabase(page, { households = {}, members = {}, legacy = {}, code = "123456" } = {}) {
-  const db = { households, members, legacy, log: [], users: {} };
+export async function fakeSupabase(page, { households = {}, members = {}, legacy = {}, accounts = { "reid@example.com": "password123" } } = {}) {
+  const db = { households, members, legacy, log: [], accounts: { ...accounts } };
   let n = 0;
   const newId = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
   const newInvite = () => `INV${n}-CODE`.slice(0, 9);
@@ -20,14 +20,23 @@ export async function fakeSupabase(page, { households = {}, members = {}, legacy
     db.log.push(`${req.method()} ${path.replace("/rest/v1", "").replace("/auth/v1", "auth")}`);
 
     // ---- auth ----
-    if (path === "/auth/v1/otp") { me.email = body.email; db.sentTo = body.email; return json(route, {}); }
-    if (path === "/auth/v1/verify") {
-      if (body.token !== code) return json(route, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" }, 403);
-      const user = { id: me.id, aud: "authenticated", role: "authenticated", email: body.email, app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() };
-      db.users[me.id] = body.email;
-      return json(route, { access_token: "user-token-123", token_type: "bearer", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: "refresh-123", user });
+    const session = (email, token = "user-token-123") => ({
+      access_token: token, token_type: "bearer", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: "refresh-123",
+      user: { id: me.id, aud: "authenticated", role: "authenticated", email, app_metadata: {}, user_metadata: {}, identities: [{ id: "x" }], created_at: new Date().toISOString() },
+    });
+    if (path === "/auth/v1/token" && url.searchParams.get("grant_type") === "password") {
+      if (db.accounts[body.email] !== body.password) return json(route, { error: "invalid_grant", error_description: "Invalid login credentials", error_code: "invalid_credentials", msg: "Invalid login credentials" }, 400);
+      me.email = body.email;
+      return json(route, session(body.email));
     }
-    if (path === "/auth/v1/user") return json(route, { id: me.id, aud: "authenticated", email: me.email });
+    if (path === "/auth/v1/signup") {
+      if (db.accounts[body.email]) return json(route, { code: 422, error_code: "user_already_exists", msg: "User already registered" }, 422);
+      db.accounts[body.email] = body.password; me.email = body.email; db.created = body.email;
+      return json(route, session(body.email));
+    }
+    if (path === "/auth/v1/recover") { db.resetFor = body.email; return json(route, {}); }
+    if (path === "/auth/v1/user" && req.method() === "PUT") { db.newPassword = body.password; if (me.email) db.accounts[me.email] = body.password; return json(route, session(me.email).user); }
+    if (path === "/auth/v1/user") { if (!me.email) me.email = "reid@example.com"; return json(route, session(me.email).user); }
     if (path === "/auth/v1/logout") { db.signedOut = true; return route.fulfill({ status: 204, body: "" }); }
 
     // ---- rpc ----
@@ -74,10 +83,9 @@ export async function fakeSupabase(page, { households = {}, members = {}, legacy
   return db;
 }
 
-/** Sign in through the real screens. */
-export async function signIn(page, email = "reid@example.com", code = "123456") {
+/** Sign in through the real screen. */
+export async function signIn(page, email = "reid@example.com", password = "password123") {
   await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send my code" }).click();
-  await page.getByLabel("6-digit code").fill(code);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
 }

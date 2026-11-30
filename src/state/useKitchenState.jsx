@@ -7,7 +7,7 @@ import { recipeArt } from "../lib/art.js";
 import { fileToCompressedBase64 } from "../lib/images.js";
 import { C } from "../theme.js";
 import {
-  supabase, sendSignInCode, verifySignInCode, signOut, myHouseholds, createHousehold, claimOldCode, joinWithInvite,
+  supabase, openedFromPasswordReset, signInWithPassword, createAccount, sendPasswordReset, setNewPassword, signOut, myHouseholds, createHousehold, claimOldCode, joinWithInvite,
   inviteCode as fetchInviteCode, newInviteCode, householdMembers, leaveHousehold as leaveHouseholdDb, removeMember,
   deleteMyAccount, loadKitchen, saveKitchen, renameHousehold, rememberHousehold, rememberedHousehold,
   oldHouseholdCode, forgetOldHouseholdCode,
@@ -92,6 +92,7 @@ export function useKitchenState() {
   // ---- Accounts + households (Supabase). Local mode uses household "local". ----
   const [session, setSession] = useState(null);                 // Supabase sign-in session
   const [authReady, setAuthReady] = useState(!supabase);        // true once we know if someone's signed in
+  const [recovering, setRecovering] = useState(!!(supabase && openedFromPasswordReset));   // opened from a password-reset email
   const [households, setHouseholds] = useState(null);           // my households (null = not loaded yet)
   const [householdsTick, setHouseholdsTick] = useState(0);      // bump to reload the list
   const [household, setHouseholdState] = useState(() => (supabase ? "" : "local"));   // current household id
@@ -181,7 +182,10 @@ export function useKitchenState() {
     if (!supabase) return;
     let alive = true;
     supabase.auth.getSession().then(({ data }) => { if (alive) { setSession(data.session); setAuthReady(true); } });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      setSession(s);
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
+    });
     return () => { alive = false; sub.subscription.unsubscribe(); };
   }, []);
   const userId = session?.user?.id || "";
@@ -1803,7 +1807,7 @@ export function useKitchenState() {
     estimateCost, exportList, buildListText, shareList, tabBtn, navBtn, tabs, ratingsCount,
     renderRecipeCard, session, authReady, households, householdName, setHouseholdName, members, invite,
     pendingJoin, userId, userEmail, refreshHouseholds, openHousehold, startKitchen, bringOverKitchen, joinKitchen,
-    renameKitchen, loadMembersAndInvite, makeNewInvite, removePerson, leaveKitchen, signOutNow, deleteAccountNow, sendSignInCode,
-    verifySignInCode, oldHouseholdCode,
+    renameKitchen, loadMembersAndInvite, makeNewInvite, removePerson, leaveKitchen, signOutNow, deleteAccountNow, oldHouseholdCode,
+    signInWithPassword, createAccount, sendPasswordReset, setNewPassword, recovering, setRecovering,
   };
 }
