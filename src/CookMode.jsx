@@ -123,7 +123,7 @@ export default function CookMode({ C, title, steps, ingredients = [], listLabel 
 
   const isDone = (k) => !!done?.[k];
   const last = i === steps.length - 1;
-  const big = { fontFamily: "Georgia, serif", fontSize: "clamp(22px, 5.2vw, 34px)", lineHeight: 1.4, margin: 0 };
+  const big = { fontSize: "clamp(22px, 5.4vw, 34px)", lineHeight: 1.35, fontWeight: 600, letterSpacing: "-0.01em", margin: 0 };
 
   return (
     <div role="dialog" aria-label="Cook mode" style={{ position: "fixed", inset: 0, background: C.bg, zIndex: 70, display: "flex", flexDirection: "column", fontFamily: "system-ui, -apple-system, sans-serif", color: C.ink }}>
