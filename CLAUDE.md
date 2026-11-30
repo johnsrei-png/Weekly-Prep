@@ -49,7 +49,9 @@ Netlify auto-deploys from `main`.
 - **When adding a saved field**, update all three places: `applyState`, the persist `useEffect` (state object
   and dependency list), and `forceUpdate`.
 - Plans: `weeks.this` / `weeks.next`, shaped `plan[day][breakfast|lunch|dinner] = { recipeId, servings, cooked?, used? }`,
-  plus `plan[day].snacks`. Batch-cooking model: the grocery list counts each recipe once per week, skips cooked meals,
+  plus `plan[day].snacks`. A slot can instead be `{ out: "out" | "takeout", note }` (eating out / takeout, `OUT_KINDS`):
+  no recipeId, so the grocery list, Mark cooked and the prep plan skip it; Plan my week never fills it; chat is told.
+  Batch-cooking model: the grocery list counts each recipe once per week, skips cooked meals,
   subtracts the pantry with unit conversion, and groups items by aisle.
 - **Mark cooked** (`cookMeal`) takes one batch out of the pantry (matching names via `findPantryRow`: exact, then
   `nameKey`, then grocery merges), marks every slot of that recipe, and stores `used` (what was removed, in the pantry

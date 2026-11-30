@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus, ClipboardList, ChefHat, Clock, ChevronRight, EggFried, Salad, Soup, Fish, Drumstick, Beef, Sandwich, Pizza, Cookie, Croissant, CupSoda, Apple, Carrot, CookingPot, Wheat, Coffee } from "lucide-react";
+import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus, ClipboardList, ChefHat, Clock, ChevronRight, UtensilsCrossed, ShoppingBag, Store, EggFried, Salad, Soup, Fish, Drumstick, Beef, Sandwich, Pizza, Cookie, Croissant, CupSoda, Apple, Carrot, CookingPot, Wheat, Coffee } from "lucide-react";
 import CookMode from "./CookMode.jsx";
 import { supabase, getHousehold, setHousehold, clearHousehold, normalizeCode, suggestCode, isWeakCode, loadHousehold, saveHousehold, moveHousehold } from "./supabase.js";
 import { STAPLES, STAPLE_INDEX } from "./staples.js";
@@ -326,6 +326,7 @@ export default function MealPlanner() {
   const [prepPlan, setPrepPlan] = useState(null);       // saved: {week, created, names, summary, total_minutes, equipment, steps, storage, done}
   const [cook, setCook] = useState(null);               // open cook mode: {title, steps, ingredients, prep?}
   const [chatOpen, setChatOpen] = useState(false);      // chat assistant panel
+  const [outEdit, setOutEdit] = useState(null);         // slot being marked out: {key, kind, note}
   const [shopMode, setShopMode] = useState(false);      // full-screen in-store shopping view
   const [shopChecked, setShopChecked] = useState({});   // checked state within shopping mode
 
@@ -511,6 +512,7 @@ export default function MealPlanner() {
     const out = [];
     DAYS.forEach((day) => MEALS.forEach((m) => {
       if (!planOpts.meals[m.id]) return;
+      if (plan[day]?.[m.id]?.out) return;                    // eating out / takeout: never fill
       if (planOpts.onlyEmpty && plan[day]?.[m.id]) return;
       out.push({ day, meal: m.id });
     }));
@@ -651,6 +653,7 @@ export default function MealPlanner() {
         MEALS.forEach((m) => {
           const entry = dp[m.id];
           if (!entry) return;
+          if (entry.out) { planContext.push({ day: d, meal: m.label, name: `${OUT_KINDS[entry.out]?.label || "Eating out"}${entry.note ? ` (${entry.note})` : ""} — no cooking needed` }); return; }
           const r = recipes.find((x) => x.id === entry.recipeId);
           if (r) planContext.push({ day: d, meal: m.label, name: r.name });
         });
@@ -765,6 +768,17 @@ export default function MealPlanner() {
       if (Object.keys(dp).length) return { ...prev, [day]: dp };
       const next = { ...prev }; delete next[day]; return next;
     });
+  }
+
+  // A slot can be "out" instead of a recipe: { out: "out" | "takeout", note }.
+  // Out slots have no recipeId, so the grocery list, Mark cooked and the prep plan skip them.
+  const OUT_KINDS = {
+    out: { label: "Eating out", icon: UtensilsCrossed, bg: ["#EEE8FB", "#DCD0F6"], fg: "#5B3FA6" },
+    takeout: { label: "Takeout", icon: ShoppingBag, bg: ["#E3F0FB", "#C7E0F5"], fg: "#1F5E8E" },
+  };
+  function setSlotOut(day, meal, kind, note) {
+    setPlan((prev) => ({ ...prev, [day]: { ...(prev[day] || {}), [meal]: { out: kind, note: (note || "").trim() } } }));
+    setChecked({});
   }
 
   function clearSlot(day, meal) {
@@ -2002,7 +2016,8 @@ export default function MealPlanner() {
               monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (activeWeek === "next" ? 7 : 0));
               const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
               const md = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-              const meals = DAYS.reduce((n, d) => n + MEALS.filter((m) => plan[d]?.[m.id]).length, 0);
+              const meals = DAYS.reduce((n, d) => n + MEALS.filter((m) => plan[d]?.[m.id]?.recipeId).length, 0);
+              const outN = DAYS.reduce((n, d) => n + MEALS.filter((m) => plan[d]?.[m.id]?.out).length, 0);
               const cookedN = DAYS.reduce((n, d) => n + MEALS.filter((m) => plan[d]?.[m.id]?.cooked).length, 0);
               const ghost = (on) => ({ display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", borderRadius: 999, border: "1.5px solid rgba(255,255,255,.7)", background: on ? "rgba(255,255,255,.16)" : "transparent", color: "#fff", fontSize: 14, fontWeight: 700, cursor: "pointer" });
               return (
@@ -2015,7 +2030,7 @@ export default function MealPlanner() {
                         {activeWeek === "next" ? "Next week" : "This week"}
                       </h1>
                       <div style={{ fontSize: 15, color: "rgba(255,255,255,.85)", marginTop: 8 }}>
-                        {meals ? `${meals} meal${meals !== 1 ? "s" : ""} planned${cookedN ? ` · ${cookedN} cooked` : ""}` : "Nothing planned yet"}
+                        {meals || outN ? [meals ? `${meals} meal${meals !== 1 ? "s" : ""} planned` : "", cookedN ? `${cookedN} cooked` : "", outN ? `${outN} out` : ""].filter(Boolean).join(" · ") : "Nothing planned yet"}
                       </div>
                     </div>
                     <div role="tablist" style={{ display: "flex", background: "rgba(0,0,0,.18)", padding: 3, borderRadius: 999 }}>
@@ -2438,7 +2453,7 @@ export default function MealPlanner() {
                           onDragOver={(e) => { if (dragDay) { e.preventDefault(); setDragOver(slotKey); } }}
                           onDragLeave={() => setDragOver((k) => (k === slotKey ? null : k))}
                           onDrop={(e) => { e.preventDefault(); if (dragDay) moveSlot(dragDay, slotKey); setDragDay(null); setDragOver(null); }}
-                          onClick={() => { if (moving) tapSlot(slotKey, !!r); }}
+                          onClick={() => { if (moving) tapSlot(slotKey, !!entry); }}
                           style={{
                             display: "flex", alignItems: "center", gap: isMobile ? 10 : 14, flexWrap: "nowrap",
                             padding: isMobile ? "13px 16px" : "14px 22px", borderTop: `1px solid ${C.line}`,
@@ -2448,7 +2463,47 @@ export default function MealPlanner() {
                           }}
                         >
                           {(() => {
-                            if (!r) return <span style={tagStyle(m.id)}>{m.label}</span>;
+                            const tag = <span style={isMobile ? { ...tagStyle(m.id), width: "auto", minWidth: 64 } : tagStyle(m.id)}>{m.label}</span>;
+                            // Marking this slot as eating out / takeout
+                            if (outEdit?.key === slotKey) {
+                              const chipS = (on) => ({ display: "flex", alignItems: "center", gap: 6, padding: "7px 13px", borderRadius: 999, fontSize: 13.5, fontWeight: 700, cursor: "pointer", border: `1.5px solid ${on ? C.ink : C.line}`, background: on ? C.ink : "transparent", color: on ? "#fff" : C.ink });
+                              const save = () => { setSlotOut(day, m.id, outEdit.kind, outEdit.note); setOutEdit(null); };
+                              return (
+                                <>
+                                  {!isMobile && tag}
+                                  <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, minWidth: 0, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                                    {isMobile && <div style={{ width: "100%" }}>{tag}</div>}
+                                    {Object.entries(OUT_KINDS).map(([k, v]) => { const Ic = v.icon; return <button key={k} onClick={() => setOutEdit({ ...outEdit, kind: k })} style={chipS(outEdit.kind === k)}><Ic size={15} /> {v.label}</button>; })}
+                                    <input autoFocus value={outEdit.note} onChange={(e) => setOutEdit({ ...outEdit, note: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setOutEdit(null); }} placeholder="Where? (optional)" style={{ flex: "1 1 150px", minWidth: 0, padding: "8px 14px", borderRadius: 999, border: `1px solid ${C.line}`, fontSize: 14, background: C.cream }} />
+                                    <button onClick={save} style={{ padding: "8px 16px", borderRadius: 999, border: "none", background: C.cta, color: C.ctaInk, fontSize: 13.5, fontWeight: 800, cursor: "pointer" }}>Save</button>
+                                    <button onClick={() => setOutEdit(null)} style={{ padding: "8px 10px", borderRadius: 999, border: "none", background: "transparent", color: C.sub, fontSize: 13.5, cursor: "pointer" }}>Cancel</button>
+                                  </div>
+                                </>
+                              );
+                            }
+                            // An eating-out / takeout slot
+                            if (entry?.out) {
+                              const k = OUT_KINDS[entry.out] || OUT_KINDS.out;
+                              const Ic = k.icon;
+                              const iconB = { width: isMobile ? 30 : 34, height: 34, border: "none", background: "transparent", borderRadius: 9, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.sub, flexShrink: 0 };
+                              return (
+                                <>
+                                  {tag}
+                                  <div onClick={(e) => { e.stopPropagation(); if (moving) tapSlot(slotKey, true); else setOutEdit({ key: slotKey, kind: entry.out, note: entry.note || "" }); }} style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
+                                    <div aria-hidden="true" style={{ width: isMobile ? 46 : 52, height: isMobile ? 46 : 52, borderRadius: 12, flexShrink: 0, background: `linear-gradient(140deg, ${k.bg[0]}, ${k.bg[1]})`, display: "flex", alignItems: "center", justifyContent: "center" }}><Ic size={isMobile ? 22 : 24} color={k.fg} strokeWidth={1.8} /></div>
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontSize: 16, fontWeight: 700 }}>{k.label}</div>
+                                      <div style={{ fontSize: 13, color: C.sub, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.note || "No cooking needed"}</div>
+                                    </div>
+                                  </div>
+                                  <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+                                    <button onClick={(e) => { e.stopPropagation(); tapSlot(slotKey, true); }} title={isPickedUp ? "Tap a slot to move it here, or tap again to cancel" : "Move to another day"} aria-label="Move" style={{ ...iconB, background: isPickedUp ? C.warn : "transparent", color: isPickedUp ? "#fff" : C.sub }}><GripVertical size={17} /></button>
+                                    <button onClick={(e) => { e.stopPropagation(); clearSlot(day, m.id); }} title="Clear" aria-label="Clear" style={iconB}><X size={17} /></button>
+                                  </div>
+                                </>
+                              );
+                            }
+                            if (!r) return tag;
                             const actions = (
                               <div style={{ display: "flex", alignItems: "center", gap: 0, flexShrink: 0, marginLeft: "auto" }}>
                                 <button
@@ -2511,10 +2566,17 @@ export default function MealPlanner() {
                             );
                             return <><span style={tagStyle(m.id)}>{m.label}</span>{nameBlock}{actions}</>;
                           })()}
-                          {r ? null : (
-                            <span style={{ flex: 1, color: isDropTarget ? C.sageD : "#A4A0AD", fontSize: 14, fontWeight: isDropTarget ? 600 : 400 }}>
-                              {highlight ? "Move here" : "Nothing planned"}
-                            </span>
+                          {r || entry?.out || outEdit?.key === slotKey ? null : (
+                            <>
+                              <span style={{ flex: 1, color: isDropTarget ? C.sageD : "#A4A0AD", fontSize: 14, fontWeight: isDropTarget ? 600 : 400 }}>
+                                {highlight ? "Move here" : "Nothing planned"}
+                              </span>
+                              {!moving && (
+                                <button onClick={(e) => { e.stopPropagation(); setOutEdit({ key: slotKey, kind: "out", note: "" }); }} title="Mark as eating out or takeout" style={{ display: "flex", alignItems: "center", gap: 5, padding: "6px 11px", borderRadius: 999, border: `1.5px solid ${C.line}`, background: "transparent", color: C.sub, fontSize: 12.5, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 }}>
+                                  <Store size={14} /> Eating out?
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       );
