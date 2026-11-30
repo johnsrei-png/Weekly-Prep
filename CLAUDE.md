@@ -6,8 +6,8 @@ Netlify auto-deploys from `main`.
 ## Working with the owner (Reid)
 - Reid isn't a developer and doesn't use a terminal. Explain changes in plain language, not code.
 - **Commit and push straight to `main`** when a change is done and the build passes. No pull requests or branches unless asked.
-- Before pushing: run `npm run build` and make sure it succeeds. For UI changes, check the screen in a browser
-  (`npx vite preview`, Playwright), mocking `/.netlify/functions/*` responses since there's no API key locally.
+- Before pushing: run `npm run build` **and `npm run test:all`**; push only when everything passes. For UI changes,
+  also look at the screen (screenshots via Playwright). Add or update tests along with any change in behavior.
 - After a deploy, remind Reid to tap **"Update app to latest"** once (the PWA caches the old version).
 - Anything that calls Claude can only be tested with mocked responses here; say so, and ask Reid to try it for real.
 
@@ -38,6 +38,14 @@ Netlify auto-deploys from `main`.
   - `estimate-cost.js`: rough grocery cost estimate
   - `prep-plan.js`: turns the week's chosen recipes into one ordered prep-day schedule plus storage tips
 - Install with `npm ci`. If you add or change a dependency, commit the updated `package-lock.json` with it.
+
+## Tests
+- `npm test`: unit tests (Vitest) in `tests/unit/`: helper logic and the Netlify functions with Claude/Supabase faked.
+- `npm run test:e2e`: browser tests (Playwright) in `tests/e2e/`, on a phone and a desktop screen. The config builds
+  the app twice: local mode on :4173, and household mode on :4174 against a fake Supabase (requests intercepted).
+  Seed a kitchen with `openWithState(page, state)`, read it back with `savedState(page)`, fake AI functions with
+  `fakeFunction(page, name, handler)` (see `tests/e2e/helpers.js`). Use exact button names: many share words.
+- `@playwright/test` is pinned to the preinstalled browser's version (1.63.0); don't bump it casually.
 
 ## Data
 - Saved as one `state` object: in Supabase table `meal_planner` (row keyed by the shared **household code**), or in
