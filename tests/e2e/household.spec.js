@@ -1,64 +1,139 @@
-// Household mode (Supabase), against a fake Supabase so no real data is touched.
+// Accounts and households, against a fake Supabase (no real data is touched).
 import { test, expect } from "@playwright/test";
+import { fakeSupabase, signIn, SB_APP } from "./fakeSupabase.js";
 
-const SB = "http://localhost:4174/";
+const pantry = (items) => ({ inventory: items.map((item) => ({ item, qty: "1", unit: "", lowAt: "" })) });
 
-async function fakeSupabase(page, db, { rpcInstalled = true } = {}) {
-  const log = [];
-  await page.route("https://fake.supabase.co/**", async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const body = req.postDataJSON?.() ?? {};
-    const fn = url.pathname.split("/rpc/")[1];
-    if (fn && !rpcInstalled) { log.push(`rpc ${fn} missing`); return route.fulfill({ status: 404, json: { code: "PGRST202", message: "Could not find the function" } }); }
-    if (fn === "wf_load") { log.push("load"); return route.fulfill({ json: db[body.p_code] ?? null }); }
-    if (fn === "wf_save") { log.push("save"); db[body.p_code] = body.p_state; return route.fulfill({ status: 204, body: "" }); }
-    if (fn === "wf_move") { log.push("move"); db[body.p_new] = db[body.p_old]; delete db[body.p_old]; return route.fulfill({ json: "ok" }); }
-    // old direct-table access (before supabase-security.sql is run)
-    log.push(`table ${req.method()}`);
-    if (req.method() === "GET") { const code = (url.searchParams.get("device_id") || "").replace("eq.", ""); return route.fulfill({ json: db[code] ? { state: db[code] } : null }); }
-    return route.fulfill({ status: 201, json: [] });
-  });
-  return log;
-}
+test("sign in with an email code; a wrong code shows an error", async ({ page }) => {
+  const db = await fakeSupabase(page);
+  await page.goto(SB_APP);
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByLabel("Email").fill("reid@example.com");
+  await page.getByRole("button", { name: "Send my code" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  expect(db.sentTo).toBe("reid@example.com");
+  await page.getByLabel("6-digit code").fill("999999");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("wrong or has expired");
+  await page.getByLabel("6-digit code").fill("123456");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Set up your kitchen" })).toBeVisible();   // no households yet
+});
 
-for (const rpcInstalled of [true, false]) {
-  test(`joining a household loads its data before saving anything (${rpcInstalled ? "after" : "before"} the security SQL)`, async ({ page }) => {
-    const db = { "smith-family": { inventory: [{ item: "rice", qty: "2", unit: "lb", lowAt: "" }, { item: "beans", qty: "1", unit: "can", lowAt: "" }] } };
-    const log = await fakeSupabase(page, db, { rpcInstalled });
-    let aiHeader;
-    await page.route("**/.netlify/functions/pantry-duplicates", (r) => { aiHeader = r.request().headers()["x-household"]; r.fulfill({ json: { groups: [] } }); });
-    await page.goto(SB);
-    await page.getByPlaceholder("e.g. smith-family").fill("smith-family");
-    await page.getByRole("button", { name: "Open kitchen" }).click();
-    await expect.poll(() => log.filter((l) => /save|POST/.test(l)).length).toBeGreaterThan(0);
-    const firstLoad = log.findIndex((l) => /load|GET/.test(l));
-    const firstSave = log.findIndex((l) => /save|POST/.test(l));
-    expect(firstLoad).toBeGreaterThanOrEqual(0);
-    expect(firstLoad).toBeLessThan(firstSave);
-    expect(db["smith-family"].inventory.map((i) => i.item)).toEqual(["rice", "beans"]);   // not wiped
+test("bring over the old kitchen: its data comes along and loads before anything is saved", async ({ page }) => {
+  const db = await fakeSupabase(page, { legacy: { "smith-family": pantry(["rice", "beans"]) } });
+  await page.addInitScript(() => { if (!sessionStorage.getItem("s")) { localStorage.setItem("wt_household_code", "smith-family"); sessionStorage.setItem("s", "1"); } });
+  await page.goto(SB_APP);
+  await signIn(page);
+  await expect(page.getByLabel("Old household code")).toHaveValue("smith-family");   // remembered from this device
+  await page.getByLabel("Kitchen name").fill("The Johnsons");
+  await page.getByRole("button", { name: "Bring it over" }).click();
+  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: /Pantry/ }).last().click();
-    await page.getByRole("button", { name: /Find duplicates/ }).click();
-    await expect.poll(() => aiHeader).toBe("smith-family");   // AI requests carry the household code
-  });
-}
+  const [id] = Object.keys(db.households);
+  expect(db.households[id].name).toBe("The Johnsons");
+  expect(db.legacy["smith-family"]).toBeUndefined();
+  expect(await page.evaluate(() => localStorage.getItem("wt_household_code"))).toBeNull();
+  const firstLoad = db.log.findIndex((l) => l === "GET /households");
+  const firstSave = db.log.findIndex((l) => l === "PATCH /households");
+  expect(firstLoad).toBeGreaterThanOrEqual(0);
+  expect(firstSave === -1 || firstLoad < firstSave).toBe(true);
+  await page.getByRole("button", { name: /Pantry/ }).last().click();
+  await expect(page.getByText("beans").first()).toBeVisible();
+  await expect.poll(() => db.households[id].state.inventory?.map((i) => i.item)).toEqual(["rice", "beans"]);   // not wiped
+});
 
-test("switching to a stronger code moves the data", async ({ page }) => {
-  const db = { "smith-family": { inventory: [{ item: "rice", qty: "2", unit: "lb", lowAt: "" }] } };
-  await fakeSupabase(page, db);
-  let dialogs = 0;
-  page.on("dialog", (d) => { dialogs++; d.accept().catch(() => {}); });
-  await page.goto(SB);
-  await page.getByPlaceholder("e.g. smith-family").fill("smith-family");
-  await page.getByRole("button", { name: "Open kitchen" }).click();
+test("start a new kitchen, see members and the invite code; AI requests carry the sign-in", async ({ page }) => {
+  const db = await fakeSupabase(page);
+  let aiHeaders;
+  await page.route("**/.netlify/functions/pantry-duplicates", (r) => { aiHeaders = r.request().headers(); r.fulfill({ json: { groups: [] } }); });
+  await page.goto(SB_APP);
+  await signIn(page);
+  await page.getByRole("button", { name: /Start a new kitchen/ }).click();
+  await page.getByLabel("Kitchen name").fill("Test Kitchen");
+  await page.getByRole("button", { name: "Start my kitchen" }).click();
+  await expect(page.getByRole("button", { name: "Household settings" })).toContainText("Test Kitchen");
+
   await page.getByRole("button", { name: "Household settings" }).click();
-  await expect(page.getByText("someone could guess it")).toBeVisible();
-  await page.getByRole("button", { name: "Switch to a stronger code" }).click();
-  await expect.poll(() => Object.keys(db)).not.toContain("smith-family");
-  const [newCode] = Object.keys(db);
-  expect(newCode).toMatch(/^[a-z]+-[a-z]+-[a-z2-9]{6}$/);
-  expect(db[newCode].inventory[0].item).toBe("rice");
-  await expect.poll(() => dialogs).toBe(2);                                   // confirm, then "Done!"
-  await expect(page.getByRole("button", { name: "Household settings" })).toContainText(newCode);
+  const menu = page.getByRole("dialog", { name: "Household" });
+  await expect(menu).toContainText("reid@example.com (you)");
+  await expect(menu).toContainText("Owner");
+  const [id] = Object.keys(db.households);
+  await expect(menu.locator("code")).toHaveText(db.households[id].invite);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);                                   // Escape closes the menu
+
+  await page.getByRole("button", { name: /Pantry/ }).last().click();
+  await page.getByPlaceholder("Item (e.g. olive oil)").fill("rice"); await page.keyboard.press("Enter");
+  await page.getByPlaceholder("Item (e.g. olive oil)").fill("beans"); await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: /Find duplicates/ }).click();
+  await expect.poll(() => aiHeaders?.authorization).toBe("Bearer user-token-123");
+  expect(aiHeaders["x-household"]).toBe(id);
+  await expect.poll(() => db.households[id].state.inventory?.length).toBe(2);   // saved to this household
+});
+
+test("an invite link joins the household after signing in", async ({ page }) => {
+  const otherId = "99999999-0000-4000-8000-000000000009";
+  const db = await fakeSupabase(page, {
+    households: { [otherId]: { name: "Partner's kitchen", state: pantry(["tortillas"]), invite: "K7QX-2MPA" } },
+    members: { [otherId]: [{ user_id: "someone-else", email: "partner@example.com", role: "owner" }] },
+  });
+  await page.goto(SB_APP + "?join=K7QX-2MPA");
+  await expect(page.getByText(/join the household you were invited to/)).toBeVisible();
+  await signIn(page);
+  await expect(page.getByRole("button", { name: "Household settings" })).toContainText("Partner's kitchen");
+  expect(db.members[otherId].map((m) => m.email)).toContain("reid@example.com");
+  await page.getByRole("button", { name: /Pantry/ }).last().click();
+  await expect(page.getByText("tortillas").first()).toBeVisible();
+});
+
+test("switching households keeps their data separate; leave, sign out", async ({ page }) => {
+  const A = "aaaa0000-0000-4000-8000-00000000000a", B = "bbbb0000-0000-4000-8000-00000000000b";
+  const me = "aaaaaaaa-1111-4111-8111-111111111111";
+  const db = await fakeSupabase(page, {
+    households: { [A]: { name: "Home", state: pantry(["home rice"]), invite: "AAAA-AAAA" }, [B]: { name: "Cabin", state: pantry(["cabin coffee"]), invite: "BBBB-BBBB" } },
+    members: { [A]: [{ user_id: me, email: "reid@example.com", role: "owner" }], [B]: [{ user_id: me, email: "reid@example.com", role: "owner" }] },
+  });
+  page.on("dialog", (d) => d.accept().catch(() => {}));
+  await page.goto(SB_APP);
+  await signIn(page);
+  await expect(page.getByRole("button", { name: "Household settings" })).toContainText("Home");
+  await page.getByRole("button", { name: /Pantry/ }).last().click();
+  await expect(page.getByText("home rice").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Household settings" }).click();
+  await page.getByRole("button", { name: /Switch to Cabin/ }).click();
+  await expect(page.getByRole("button", { name: "Household settings" })).toContainText("Cabin");
+  await expect(page.getByText("cabin coffee").first()).toBeVisible();
+  await expect(page.getByText("home rice")).toHaveCount(0);
+  expect(db.households[A].state.inventory.map((i) => i.item)).toEqual(["home rice"]);    // Home untouched
+  expect(db.households[B].state.inventory.map((i) => i.item)).toEqual(["cabin coffee"]);
+
+  await page.getByRole("button", { name: "Household settings" }).click();
+  await page.getByRole("button", { name: /Leave Cabin/ }).click();
+  await expect.poll(() => db.households[B]).toBeUndefined();          // last member left -> deleted
+  await expect(page.getByRole("button", { name: "Household settings" })).toContainText("Home");
+
+  await page.getByRole("button", { name: "Household settings" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+});
+
+test("delete account asks you to type DELETE, then signs you out", async ({ page }) => {
+  const A = "aaaa0000-0000-4000-8000-00000000000a";
+  const db = await fakeSupabase(page, {
+    households: { [A]: { name: "Home", state: {}, invite: "AAAA-AAAA" } },
+    members: { [A]: [{ user_id: "aaaaaaaa-1111-4111-8111-111111111111", email: "reid@example.com", role: "owner" }] },
+  });
+  let answer = "nope";
+  page.on("dialog", (d) => (d.type() === "prompt" ? d.accept(answer) : d.accept()).catch(() => {}));
+  await page.goto(SB_APP);
+  await signIn(page);
+  await page.getByRole("button", { name: "Household settings" }).click();
+  await page.getByRole("button", { name: "Delete account" }).click();
+  expect(db.accountDeleted).toBeUndefined();                          // wrong word: nothing happens
+  answer = "DELETE";
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  expect(db.accountDeleted).toBe(true);
 });

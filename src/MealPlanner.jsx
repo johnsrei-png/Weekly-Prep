@@ -6,7 +6,8 @@ import { KitchenContext } from "./state/KitchenContext.js";
 import { useKitchenState } from "./state/useKitchenState.jsx";
 import TopBar from "./components/TopBar.jsx";
 import BottomNav from "./components/BottomNav.jsx";
-import HouseholdSetup from "./components/HouseholdSetup.jsx";
+import SignIn from "./components/SignIn.jsx";
+import Onboarding from "./components/Onboarding.jsx";
 import RecipeModal from "./components/RecipeModal.jsx";
 import CookedNote from "./components/CookedNote.jsx";
 import CookModeHost from "./components/CookModeHost.jsx";
@@ -20,21 +21,29 @@ import PantryTab from "./tabs/PantryTab.jsx";
 // the phone tab bar and the pop-ups. Screens live in src/tabs and src/components.
 export default function MealPlanner() {
   const kitchen = useKitchenState();
-  const { household, loaded, loadError, setLoadTick, isMobile, isWide, tab, setTab, lowStock } = kitchen;
+  const { authReady, session, households, household, setHouseholdState, refreshHouseholds, signOutNow, loaded, loadError, setLoadTick, isMobile, isWide, tab, setTab, lowStock } = kitchen;
   return <KitchenContext.Provider value={kitchen}>{renderBody()}</KitchenContext.Provider>;
 
   function renderBody() {
-    if (supabase && !household) return <HouseholdSetup />;
+    const loading = <div style={{ padding: 40, fontFamily: uiFont, color: C.sub }}>Loading your kitchen…</div>;
+    if (supabase && !authReady) return loading;
+    if (supabase && !session) return <SignIn />;
+    if (supabase && households === null && !loadError) return loading;
+    if (supabase && !household && !loadError) return <Onboarding />;
     if (!loaded && loadError) return (
-      <div style={{ padding: 40, fontFamily: uiFont, color: "#4A443A", maxWidth: 520, margin: "0 auto" }}>
-        <h2 style={{ marginTop: 0 }}>Couldn't load your kitchen</h2>
+      <div style={{ padding: "48px 20px", fontFamily: uiFont, color: C.ink, maxWidth: 520, margin: "0 auto" }}>
+        <h2 style={{ marginTop: 0, fontSize: 30 }}>Couldn't load your kitchen</h2>
         <p style={{ lineHeight: 1.5 }}>WeeklyForkast couldn't reach your saved data, so it's paused instead of showing an empty kitchen. Nothing has been changed or overwritten.</p>
-        <p style={{ lineHeight: 1.5, fontSize: 14, color: "#7A7264" }}>If this keeps happening, check that your Supabase project isn't paused.</p>
-        <p style={{ fontSize: 12, color: "#9A9284", wordBreak: "break-word" }}>Details: {loadError}</p>
-        <button onClick={() => setLoadTick((t) => t + 1)} style={{ padding: "10px 18px", background: "#6B8F5E", color: "#fff", border: "none", borderRadius: 10, fontSize: 15, fontWeight: 600, cursor: "pointer" }}>Try again</button>
+        <p style={{ lineHeight: 1.5, fontSize: 14, color: C.sub }}>If this keeps happening, check your connection, or that the Supabase project isn't paused.</p>
+        <p style={{ fontSize: 12, color: C.sub, wordBreak: "break-word" }}>Details: {loadError}</p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button onClick={() => { setLoadTick((t) => t + 1); refreshHouseholds(); }} style={{ padding: "11px 20px", background: C.cta, color: C.ctaInk, border: "none", borderRadius: 999, fontSize: 15, fontWeight: 800, cursor: "pointer" }}>Try again</button>
+          {supabase && session && <button onClick={() => { setHouseholdState(""); refreshHouseholds(); }} style={{ padding: "11px 18px", background: "transparent", color: C.ink, border: `1.5px solid ${C.ink}`, borderRadius: 999, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Choose another kitchen</button>}
+          {supabase && session && <button onClick={signOutNow} style={{ padding: "11px 12px", background: "none", color: C.ink, border: "none", fontSize: 14, textDecoration: "underline", cursor: "pointer" }}>Sign out</button>}
+        </div>
       </div>
     );
-    if (!loaded) return <div style={{ padding: 40, fontFamily: uiFont, color: "#7A7264" }}>Loading your kitchen…</div>;
+    if (!loaded) return loading;
 
     return (
       <div style={{ background: C.bg, minHeight: "100vh", color: C.ink, fontFamily: uiFont }}>

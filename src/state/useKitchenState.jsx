@@ -6,7 +6,12 @@ import { toBase, norm, nameKey, addIntoPantryRow, unitsCompatible, splitSnack, f
 import { recipeArt } from "../lib/art.js";
 import { fileToCompressedBase64 } from "../lib/images.js";
 import { C } from "../theme.js";
-import { supabase, getHousehold, setHousehold, clearHousehold, suggestCode, loadHousehold, saveHousehold, moveHousehold } from "../supabase.js";
+import {
+  supabase, sendSignInCode, verifySignInCode, signOut, myHouseholds, createHousehold, claimOldCode, joinWithInvite,
+  inviteCode as fetchInviteCode, newInviteCode, householdMembers, leaveHousehold as leaveHouseholdDb, removeMember,
+  deleteMyAccount, loadKitchen, saveKitchen, renameHousehold, rememberHousehold, rememberedHousehold,
+  oldHouseholdCode, forgetOldHouseholdCode,
+} from "../supabase.js";
 import { STAPLES } from "../staples.js";
 
 // All of the app's data and actions. MealPlanner calls this once and shares the
@@ -84,9 +89,23 @@ export function useKitchenState() {
   const [costError, setCostError] = useState("");
   const [prefsSaved, setPrefsSaved] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
-  const [household, setHouseholdState] = useState(() => (supabase ? getHousehold() : "local"));
-  const [codeInput, setCodeInput] = useState("");
+  // ---- Accounts + households (Supabase). Local mode uses household "local". ----
+  const [session, setSession] = useState(null);                 // Supabase sign-in session
+  const [authReady, setAuthReady] = useState(!supabase);        // true once we know if someone's signed in
+  const [households, setHouseholds] = useState(null);           // my households (null = not loaded yet)
+  const [householdsTick, setHouseholdsTick] = useState(0);      // bump to reload the list
+  const [household, setHouseholdState] = useState(() => (supabase ? "" : "local"));   // current household id
+  const [householdName, setHouseholdName] = useState("");
   const [showHousehold, setShowHousehold] = useState(false);
+  const [members, setMembers] = useState(null);                 // people in the current household
+  const [invite, setInvite] = useState("");                     // current household's invite code
+  const [pendingJoin, setPendingJoin] = useState(() => {        // invite code from a ?join= link
+    try {
+      const q = new URLSearchParams(window.location.search).get("join");
+      if (q) { sessionStorage.setItem("wf_pending_join", q); window.history.replaceState(null, "", window.location.pathname); }
+      return sessionStorage.getItem("wf_pending_join") || "";
+    } catch { return ""; }
+  });
   const [updating, setUpdating] = useState(false);
   const [editDraft, setEditDraft] = useState(null);   // editable copy of the recipe in the modal
   // Cooked state lives on each plan entry ({recipeId, servings, cooked}) so it
@@ -127,7 +146,7 @@ export function useKitchenState() {
     return next;
   }
 
-  function applyState(s) {
+  function applyState(s = {}) {
     setRecipes(s.recipes || SEED_RECIPES);
     // migrate: old saves had a single `plan`; new saves have `weeks`
     if (s.weeks) {
@@ -138,14 +157,15 @@ export function useKitchenState() {
     setActiveWeek(s.activeWeek === "next" ? "next" : "this");
     setInventory(s.inventory || []);
     setChecked(s.checked || {});
-    if (s.defaultServings) setDefaultServings(s.defaultServings);
-    setPrefs((p) => ({ ...p, ...(s.prefs || {}) }));
-    if (s.prefs) setPrefsDraft((p) => ({ ...p, ...s.prefs }));
+    setDefaultServings(s.defaultServings || 4);
+    const basePrefs = { diet: "anything", avoid: "", dislikes: "", notes: "" };
+    setPrefs({ ...basePrefs, ...(s.prefs || {}) });
+    setPrefsDraft({ ...basePrefs, ...(s.prefs || {}) });
     setArchives(s.archives || []);
     setSavedIds(s.savedIds || []);
     setExtras(s.extras || []);
     setRatings(s.ratings || {});
-    if (s.recipeCats) setRecipeCats(s.recipeCats);
+    setRecipeCats(s.recipeCats || ["Breakfast", "Lunch", "Dinner", "Snacks"]);
     setRecipeCatMap(s.recipeCatMap || {});
     setGroceryMerges(s.groceryMerges || {});
     setNotDupes(s.notDupes || []);
@@ -156,24 +176,66 @@ export function useKitchenState() {
   // when it matches, so switching codes can never write one kitchen over another.
   const loadedFor = useRef(null);
 
+  // Sign-in state: who's signed in (and stay updated as tokens refresh / people sign out).
+  useEffect(() => {
+    if (!supabase) return;
+    let alive = true;
+    supabase.auth.getSession().then(({ data }) => { if (alive) { setSession(data.session); setAuthReady(true); } });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    return () => { alive = false; sub.subscription.unsubscribe(); };
+  }, []);
+  const userId = session?.user?.id || "";
+  const userEmail = session?.user?.email || "";
+
+  // My households: load the list, accept a pending invite link, and open the last-used one.
+  useEffect(() => {
+    if (!supabase) return;
+    if (!userId) { setHouseholds(null); setHouseholdState(""); return; }
+    let alive = true;
+    (async () => {
+      try {
+        let joined = "";
+        if (pendingJoin) {
+          joined = (await joinWithInvite(pendingJoin).catch(() => null)) || "";
+          try { sessionStorage.removeItem("wf_pending_join"); } catch {}
+          setPendingJoin("");
+          if (!joined) window.alert("That invite code didn't work. Ask for a new invite link.");
+        }
+        const list = await myHouseholds();
+        if (!alive) return;
+        setLoadError(null);
+        setHouseholds(list);
+        const want = joined || rememberedHousehold(userId);
+        const pick = list.find((h) => h.id === want) || list[0];
+        setHouseholdState((cur) => (cur && list.some((h) => h.id === cur) && !joined ? cur : pick ? pick.id : ""));
+      } catch (e) {
+        if (alive) setLoadError(String(e?.message || e || "Couldn't load your households"));
+      }
+    })();
+    return () => { alive = false; };
+  }, [userId, householdsTick, loadTick]);
+
   useEffect(() => {
     (async () => {
       loadedFor.current = null;
       setLoaded(false);
       setLoadError(null);
       if (supabase) {
-        if (!household) { setLoaded(true); return; } // wait for a code
+        if (!household) return;   // signed out, or no household yet (stays "not loaded" until one opens)
         // Safety: if the load fails, stay "not loaded" so the autosave never
         // writes an empty kitchen over the real saved data.
-        let data = null;
+        let row = null;
         try {
-          const state = await loadHousehold(household);
-          data = state ? { state } : null;
+          row = await loadKitchen(household);
+          if (!row) throw new Error("This household isn't available (you may have been removed from it).");
         } catch (e) {
           setLoadError(String(e?.message || e || "Couldn't reach saved data"));
           return;
         }
-        if (data?.state) applyState(data.state);
+        applyState(row.state || {});
+        setHouseholdName(row.name || "Our kitchen");
+        setMembers(null); setInvite("");
+        rememberHousehold(userId, household);
         loadedFor.current = household;
       } else {
         const raw = localStorage.getItem("wt_state");
@@ -189,7 +251,7 @@ export function useKitchenState() {
     const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan };
     if (supabase) {
       if (!household || loadedFor.current !== household) return;
-      saveHousehold(household, state).catch(() => {});
+      saveKitchen(household, state).catch(() => {});
     } else {
       localStorage.setItem("wt_state", JSON.stringify(state));
     }
@@ -578,46 +640,98 @@ export function useKitchenState() {
   }
 
   // ---- Household ----------------------------------------------------------
-  // Headers for calls to our Netlify functions: they check the household code
-  // so strangers can't use the AI features (and the API bill).
+  // Headers for calls to our Netlify functions: they check that you're signed in and
+  // a member of this household, so strangers can't use the AI features (and the bill).
   function fnHeaders() {
-    return { "Content-Type": "application/json", "x-household": supabase && household && household !== "local" ? household : "" };
-  }
-  async function strengthenCode() {
-    if (!supabase || !household) return;
-    const next = suggestCode();
-    if (!window.confirm(`Switch your household code to:\n\n${next}\n\nYour data moves with it. Other phones or computers will need to enter the new code once.`)) return;
-    try {
-      const res = await moveHousehold(household, next);
-      if (res === "ok") {
-        setHousehold(next);
-        setHouseholdState(next);
-        setShowHousehold(false);
-        window.alert(`Done! Your new code is:\n\n${next}\n\nWrite it down and enter it on your other devices.`);
-      } else if (res === "needs-update") {
-        window.alert("This needs the database security update first (supabase-security.sql).");
-      } else {
-        window.alert("Couldn't change the code (" + res + "). Please try again.");
-      }
-    } catch (e) {
-      window.alert("Couldn't change the code: " + (e?.message || e));
+    const h = { "Content-Type": "application/json" };
+    if (supabase && household) {
+      h["x-household"] = household;
+      if (session?.access_token) h.Authorization = `Bearer ${session.access_token}`;
     }
+    return h;
   }
-  function joinHousehold(code) {
-    const clean = setHousehold(code);
-    if (!clean) return;
-    setHouseholdState(clean);   // triggers the load effect for this code
-    setCodeInput("");
+  const refreshHouseholds = () => setHouseholdsTick((t) => t + 1);
+  function openHousehold(id) {
+    if (!id || id === household) return;
+    rememberHousehold(userId, id);
+    setHouseholdState(id);
     setShowHousehold(false);
   }
-  function leaveHousehold() {
-    clearHousehold();
+  async function afterJoiningOrCreating(id) {
+    rememberHousehold(userId, id);
+    setHouseholdState(id);
+    refreshHouseholds();
+  }
+  // The three ways into a household (used by the first-run screen and the menu).
+  async function startKitchen(name) {
+    await afterJoiningOrCreating(await createHousehold(name || "Our kitchen", {}));
+  }
+  async function bringOverKitchen(code, name) {
+    const id = await claimOldCode(code, name || "Our kitchen");
+    if (!id) throw new Error("No kitchen found with that code. Check the spelling, or start a new kitchen.");
+    forgetOldHouseholdCode();
+    await afterJoiningOrCreating(id);
+  }
+  async function joinKitchen(code) {
+    const id = await joinWithInvite(code);
+    if (!id) throw new Error("That invite code didn't work. Ask for a new one.");
+    await afterJoiningOrCreating(id);
+  }
+  async function renameKitchen(name) {
+    await renameHousehold(household, name);
+    setHouseholdName(name.trim() || "Our kitchen");
+    refreshHouseholds();
+  }
+  async function loadMembersAndInvite() {
+    if (!supabase || !household) return;
+    try {
+      const [m, c] = await Promise.all([householdMembers(household), fetchInviteCode(household)]);
+      setMembers(m || []); setInvite(c || "");
+    } catch { setMembers([]); }
+  }
+  async function makeNewInvite() {
+    if (!window.confirm("Make a new invite code? The old one will stop working.")) return;
+    setInvite(await newInviteCode(household));
+  }
+  async function removePerson(person) {
+    if (!window.confirm(`Remove ${person.email} from ${householdName}?`)) return;
+    await removeMember(household, person.user_id);
+    loadMembersAndInvite();
+  }
+  function clearKitchenOnScreen() {
+    loadedFor.current = null;
+    applyState({});
+    setHouseholdName(""); setMembers(null); setInvite("");
+  }
+  async function leaveKitchen() {
+    const alone = (members || []).length <= 1;
+    if (!window.confirm(alone ? `You're the only member, so leaving deletes "${householdName}" and everything in it. Leave?` : `Leave "${householdName}"? You'll need a new invite to come back.`)) return;
+    const id = household;
+    clearKitchenOnScreen();
     setHouseholdState("");
-    // reset to a clean slate locally so the next household starts fresh in the UI
-    setRecipes(SEED_RECIPES); setWeeks({ this: {}, next: {} }); setActiveWeek("this"); setInventory([]); setChecked({});
-    setPrefs({ diet: "anything", avoid: "", dislikes: "", notes: "" });
-    setPrefsDraft({ diet: "anything", avoid: "", dislikes: "", notes: "" });
     setShowHousehold(false);
+    await leaveHouseholdDb(id);
+    rememberHousehold(userId, "");
+    refreshHouseholds();
+  }
+  async function signOutNow() {
+    setShowHousehold(false);
+    clearKitchenOnScreen();
+    setHouseholdState("");
+    setHouseholds(null);
+    await signOut();
+  }
+  async function deleteAccountNow() {
+    const typed = window.prompt('This permanently deletes your account. Households where you\'re the only member are deleted too.\n\nType DELETE to confirm.');
+    if ((typed || "").trim().toUpperCase() !== "DELETE") return;
+    try {
+      await deleteMyAccount();
+    } catch (e) {
+      window.alert("Couldn't delete your account: " + (e?.message || e));
+      return;
+    }
+    await signOutNow();
+    window.alert("Your account has been deleted.");
   }
 
   // Force the PWA to fetch the latest deploy. IMPORTANT: we save the current
@@ -630,7 +744,7 @@ export function useKitchenState() {
     try {
       if (supabase && household && loadedFor.current === household) {
         const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan };
-        await saveHousehold(household, state);
+        await saveKitchen(household, state);
       }
     } catch (e) {
       // If the save fails, STOP — don't wipe caches and reload over unsaved data.
@@ -1669,24 +1783,27 @@ export function useKitchenState() {
     addingSavedFor, setAddingSavedFor, pickDays, setPickDays, receiptParsing, setReceiptParsing, receiptError, setReceiptError,
     receiptItems, setReceiptItems, costEstimate, setCostEstimate, costSig, setCostSig, costEstimating, setCostEstimating,
     costError, setCostError, prefsSaved, setPrefsSaved, prefsOpen, setPrefsOpen, household, setHouseholdState,
-    codeInput, setCodeInput, showHousehold, setShowHousehold, updating, setUpdating, editDraft, setEditDraft,
-    leftoverAsk, setLeftoverAsk, planOpen, setPlanOpen, planOpts, setPlanOpts, planBusy, setPlanBusy,
-    planError, setPlanError, planResult, setPlanResult, planUndo, setPlanUndo, prepOpen, setPrepOpen,
-    prepPick, setPrepPick, prepBusy, setPrepBusy, prepError, setPrepError, prepPlan, setPrepPlan,
-    cook, setCook, chatOpen, setChatOpen, outEdit, setOutEdit, shopMode, setShopMode,
-    shopChecked, setShopChecked, migratePlan, applyState, loadedFor, recipePhoto, scaledIngredients, weekRecipes,
-    togglePrepPanel, makePrepPlan, togglePrepDone, fmtAt, fmtDur, startPrepCookMode, startRecipeCookMode, mealOf,
-    planSlots, planWeek, undoPlanWeek, sendChat, addRecipeToSlot, addRecipeToDays, togglePickDay, moveSlot,
-    tapSlot, addSnack, toggleSnackBuy, removeSnack, OUT_KINDS, setSlotOut, clearSlot, fnHeaders,
-    strengthenCode, joinHousehold, leaveHousehold, forceUpdate, savePrefs, setSlotServings, aggregated, recipeUsage,
-    recipeColors, itemIndex, itemSuggestions, groceryList, totalNeeded, lowStock, shoppingItems, addInventory,
-    pickSuggestion, parseReceiptFile, toggleReceiptItem, editReceiptItem, cancelReceipt, confirmReceipt, adjustInv, removeInventory,
-    mergeInventory, dupKey, findDuplicates, setDupKeep, combineDupGroup, dismissDupGroup, toggleCheck, addExtra,
-    toggleExtraDone, toggleExtraRecurring, removeExtra, takeOffItem, mergeGroceryInto, unmergeGrocery, mergedSources, planIsEmpty,
-    dayHasMeals, archiveWeek, reloadArchive, deleteArchive, savedRecipes, saveRecipe, unsaveRecipe, assignCat,
-    addRecipeCat, renameRecipeCat, removeRecipeCat, setRating, startEdit, editField, editIngredient, addEditIngredient,
-    removeEditIngredient, editStep, addEditStep, removeEditStep, saveEdit, slotsForRecipe, setRecipeCooked, findPantryRow,
-    cookMeal, uncookRecipe, logLeftovers, weekRecipesUnsaved, parseImageFile, estimateCost, exportList, buildListText,
-    shareList, tabBtn, navBtn, tabs, ratingsCount, renderRecipeCard,
+    showHousehold, setShowHousehold, updating, setUpdating, editDraft, setEditDraft, leftoverAsk, setLeftoverAsk,
+    planOpen, setPlanOpen, planOpts, setPlanOpts, planBusy, setPlanBusy, planError, setPlanError,
+    planResult, setPlanResult, planUndo, setPlanUndo, prepOpen, setPrepOpen, prepPick, setPrepPick,
+    prepBusy, setPrepBusy, prepError, setPrepError, prepPlan, setPrepPlan, cook, setCook,
+    chatOpen, setChatOpen, outEdit, setOutEdit, shopMode, setShopMode, shopChecked, setShopChecked,
+    migratePlan, applyState, loadedFor, recipePhoto, scaledIngredients, weekRecipes, togglePrepPanel, makePrepPlan,
+    togglePrepDone, fmtAt, fmtDur, startPrepCookMode, startRecipeCookMode, mealOf, planSlots, planWeek,
+    undoPlanWeek, sendChat, addRecipeToSlot, addRecipeToDays, togglePickDay, moveSlot, tapSlot, addSnack,
+    toggleSnackBuy, removeSnack, OUT_KINDS, setSlotOut, clearSlot, fnHeaders, forceUpdate, savePrefs,
+    setSlotServings, aggregated, recipeUsage, recipeColors, itemIndex, itemSuggestions, groceryList, totalNeeded,
+    lowStock, shoppingItems, addInventory, pickSuggestion, parseReceiptFile, toggleReceiptItem, editReceiptItem, cancelReceipt,
+    confirmReceipt, adjustInv, removeInventory, mergeInventory, dupKey, findDuplicates, setDupKeep, combineDupGroup,
+    dismissDupGroup, toggleCheck, addExtra, toggleExtraDone, toggleExtraRecurring, removeExtra, takeOffItem, mergeGroceryInto,
+    unmergeGrocery, mergedSources, planIsEmpty, dayHasMeals, archiveWeek, reloadArchive, deleteArchive, savedRecipes,
+    saveRecipe, unsaveRecipe, assignCat, addRecipeCat, renameRecipeCat, removeRecipeCat, setRating, startEdit,
+    editField, editIngredient, addEditIngredient, removeEditIngredient, editStep, addEditStep, removeEditStep, saveEdit,
+    slotsForRecipe, setRecipeCooked, findPantryRow, cookMeal, uncookRecipe, logLeftovers, weekRecipesUnsaved, parseImageFile,
+    estimateCost, exportList, buildListText, shareList, tabBtn, navBtn, tabs, ratingsCount,
+    renderRecipeCard, session, authReady, households, householdName, setHouseholdName, members, invite,
+    pendingJoin, userId, userEmail, refreshHouseholds, openHousehold, startKitchen, bringOverKitchen, joinKitchen,
+    renameKitchen, loadMembersAndInvite, makeNewInvite, removePerson, leaveKitchen, signOutNow, deleteAccountNow, sendSignInCode,
+    verifySignInCode, oldHouseholdCode,
   };
 }

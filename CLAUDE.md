@@ -55,15 +55,25 @@ Netlify auto-deploys from `main`.
   the app twice: local mode on :4173, and household mode on :4174 against a fake Supabase (requests intercepted).
   Seed a kitchen with `openWithState(page, state)`, read it back with `savedState(page)`, fake AI functions with
   `fakeFunction(page, name, handler)` (see `tests/e2e/helpers.js`). Use exact button names: many share words.
+  Account tests (`household.spec.js`) use `fakeSupabase(page, {...})` + `signIn(page)` from `tests/e2e/fakeSupabase.js`,
+  an in-memory stand-in for Supabase auth, the `wf_*` functions and the `households` table.
 - `@playwright/test` is pinned to the preinstalled browser's version (1.63.0); don't bump it casually.
 
 ## Data
-- Saved as one `state` object: in Supabase table `meal_planner` (row keyed by the shared **household code**), or in
-  `localStorage["wt_state"]` when the Supabase env vars are absent.
-- **Security:** the table is closed to the public key (`supabase-security.sql`). The app only reads/writes via the
-  `wf_load` / `wf_save` / `wf_move` database functions, wrapped in `src/supabase.js` (`loadHousehold`, `saveHousehold`,
-  `moveHousehold`). Never query `meal_planner` directly from the app.
-- Saving only happens when `loadedFor.current === household`, so switching codes can't overwrite another kitchen.
+- **Accounts (Supabase Auth, email + 6-digit code).** Households belong to their members (`supabase-accounts.sql`):
+  table `households` (`state` jsonb, `name`, `invite_code`) and `household_members` (`role` owner/member), with Row
+  Level Security so people only see households they're in. Everything else goes through `wf_*` functions
+  (`wf_my_households`, `wf_create_household`, `wf_claim_code` (brings a kitchen over from the old household-code table
+  and deletes the old row), `wf_join`, `wf_invite_code`, `wf_new_invite`, `wf_members`, `wf_leave`, `wf_remove_member`,
+  `wf_delete_account`, `wf_use_ai_member`). Client wrappers are in `src/supabase.js`.
+- Screens: `SignIn` -> `Onboarding` (bring over / join / start) -> the app; `HouseholdMenu` in the top bar. A
+  `?join=CODE` link is remembered through sign-in and joins automatically. The current household id is `household`;
+  `fnHeaders()` sends `Authorization: Bearer <session token>` + `x-household: <id>` to the Netlify functions, and
+  `guard()` checks membership with `wf_use_ai_member` as that person.
+- Local mode (no Supabase env vars) skips all of this and keeps data in `localStorage["wt_state"]`.
+- The old household-code table `meal_planner` (`supabase-security.sql`) is only used to bring kitchens over.
+- Saving only happens when `loadedFor.current === household`, so switching households can't overwrite another kitchen;
+  the app stays on "Loading your kitchen" until the household's data has arrived.
 - **When adding a saved field**, update all three places: `applyState`, the persist `useEffect` (state object
   and dependency list), and `forceUpdate`.
 - Plans: `weeks.this` / `weeks.next`, shaped `plan[day][breakfast|lunch|dinner] = { recipeId, servings, cooked?, used? }`,

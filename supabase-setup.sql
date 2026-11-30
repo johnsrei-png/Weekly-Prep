@@ -1,5 +1,5 @@
 -- Run this in your Supabase project: SQL Editor > New query > paste > Run.
--- THEN run supabase-security.sql, which locks the table down (the policy below is
+-- THEN run supabase-security.sql and supabase-accounts.sql (sign-in + households). supabase-security.sql which locks the table down (the policy below is
 -- only a starting point and lets anyone with the public key read every row).
 
 create table if not exists meal_planner (

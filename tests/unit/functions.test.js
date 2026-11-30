@@ -55,6 +55,43 @@ describe("guard (runs before every AI function)", () => {
   });
 });
 
+describe("guard for signed-in members (accounts)", () => {
+  const HID = "0b9f1c2e-1111-4111-8111-123456789abc";
+  const memberReq = (headers = {}) => req({}, { "x-household": HID, authorization: "Bearer user-jwt", ...headers });
+  const status = async (r) => (r ? r.status : "allowed");
+
+  it("asks the database as that person, with their token", async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify("ok")));
+    vi.stubGlobal("fetch", f);
+    expect(await status(await guard(memberReq()))).toBe("allowed");
+    const [url, opts] = f.mock.calls[0];
+    expect(url).toBe("https://x.supabase.co/rest/v1/rpc/wf_use_ai_member");
+    expect(opts.headers.Authorization).toBe("Bearer user-jwt");
+    expect(opts.headers.apikey).toBe("anon");
+    expect(JSON.parse(opts.body)).toEqual({ p_household: HID, p_limit: 150 });
+  });
+  it("blocks non-members, over-limit households and expired sign-ins", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify("unknown"))));
+    expect(await status(await guard(memberReq()))).toBe(403);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify("limit"))));
+    expect(await status(await guard(memberReq()))).toBe(429);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
+    expect(await status(await guard(memberReq()))).toBe(401);
+  });
+  it("rejects a token with a non-household id, and a household id without a token", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify("ok"))));
+    expect(await status(await guard(memberReq({ "x-household": "smith-family" })))).toBe(400);
+    expect(await status(await guard(req({}, { "x-household": HID })))).toBe(401);
+  });
+  it("doesn't treat the public key as a sign-in", async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify("ok")));
+    vi.stubGlobal("fetch", f);
+    await guard(req({}, { authorization: "Bearer anon" }));   // old-style code + public key -> legacy check
+    expect(f.mock.calls[0][0]).toContain("/rpc/wf_use_ai");
+    expect(f.mock.calls[0][0]).not.toContain("wf_use_ai_member");
+  });
+});
+
 // Functions call guard() first; make Supabase say "not installed" so guard allows them.
 const withClaude = (text) => vi.stubGlobal("fetch", vi.fn(async (url) =>
   String(url).includes("anthropic") ? claudeSays(text) : new Response("{}", { status: 404 })));

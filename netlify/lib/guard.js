@@ -2,9 +2,12 @@
 // can't use the AI features (and run up the API bill).
 //
 //   1. Requests from a browser must come from this site, not another website.
-//   2. The request must carry a real household code (header "x-household"),
-//      checked against Supabase, and that household must be under its daily
-//      limit of AI requests (AI_DAILY_LIMIT env var, default 150).
+//   2. The person must be signed in (Authorization: Bearer <their Supabase token>)
+//      and a member of the household in the "x-household" header, and that
+//      household must be under its daily limit of AI requests (AI_DAILY_LIMIT,
+//      default 150). The database checks membership as that person.
+//      Older app versions send only an old-style household code; that still works
+//      until the kitchen is brought over to accounts (then the code is gone).
 //
 // Returns null when the request may go ahead, or a Response to send back.
 // If Supabase isn't configured, or supabase-security.sql hasn't been run yet,
@@ -29,9 +32,31 @@ export async function guard(req) {
   if (!url || !key) return null;
 
   const code = (req.headers.get("x-household") || "").trim();
-  if (!code) return deny(401, "Missing household code. Reload the app and try again.");
-
+  if (!code) return deny(401, "Missing household. Reload the app and try again.");
   const limit = parseInt(process.env.AI_DAILY_LIMIT, 10) || DEFAULT_LIMIT;
+  const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(code);
+
+  // Signed-in member (accounts).
+  if (token && token !== key) {
+    if (!isUuid) return deny(400, "Unknown household. Reload the app and try again.");
+    let resp;
+    try {
+      resp = await fetch(`${url.replace(/\/$/, "")}/rest/v1/rpc/wf_use_ai_member`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ p_household: code, p_limit: limit }),
+      });
+    } catch {
+      return deny(503, "Couldn't check your account right now. Try again in a moment.");
+    }
+    if (resp.status === 401) return deny(401, "Your sign-in has expired. Reload the app and sign in again.");
+    if (!resp.ok) return deny(503, "Couldn't check your account right now. Try again in a moment.");
+    return verdict(await resp.json().catch(() => ""), limit);
+  }
+
+  // Old-style household code (kitchens not yet brought over to accounts).
+  if (isUuid) return deny(401, "Please sign in again.");
   let resp;
   try {
     resp = await fetch(`${url.replace(/\/$/, "")}/rest/v1/rpc/wf_use_ai`, {
@@ -45,10 +70,13 @@ export async function guard(req) {
   if (resp.status === 404) return null;   // security SQL not installed yet
   if (!resp.ok) return deny(503, "Couldn't check your household right now. Try again in a moment.");
 
-  const result = await resp.json().catch(() => "");
+  return verdict(await resp.json().catch(() => ""), limit);
+}
+
+function verdict(result, limit) {
   if (result === "ok") return null;
   if (result === "limit") return deny(429, `Your household has reached today's limit of ${limit} AI requests. It resets tomorrow.`);
-  return deny(403, "Household code not recognized. Reload the app and try again.");
+  return deny(403, "You're not a member of this household. Reload the app and try again.");
 }
 
 function deny(status, error) {

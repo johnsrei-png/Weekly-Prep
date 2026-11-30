@@ -3,74 +3,81 @@ import { createClient } from "@supabase/supabase-js";
 const url = import.meta.env.VITE_SUPABASE_URL;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-export const supabase = url && anonKey ? createClient(url, anonKey) : null;
+// Without the env vars the app runs in local mode (data in this browser only).
+export const supabase = url && anonKey ? createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true } }) : null;
 
-// Household code: everyone who enters the same code shares one kitchen.
-// Stored locally so a device remembers which household it belongs to.
-const KEY = "wt_household_code";
+// ---- Sign-in: email + 6-digit code ------------------------------------------------
+// The code arrives by email (Supabase's "Magic Link" / "Confirm signup" templates must
+// include {{ .Token }}). Typing a code works inside the installed phone app, unlike links.
+export async function sendSignInCode(email) {
+  const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true } });
+  if (error) throw error;
+}
+export async function verifySignInCode(email, code) {
+  const { data, error } = await supabase.auth.verifyOtp({ email: email.trim(), token: code.replace(/\s+/g, ""), type: "email" });
+  if (error) throw error;
+  return data.session;
+}
+export async function signOut() {
+  await supabase.auth.signOut();
+}
 
-export function getHousehold() {
-  return localStorage.getItem(KEY) || "";
+// ---- Households --------------------------------------------------------------------
+// All checks happen in the database (supabase-accounts.sql): people only ever see
+// households they're members of.
+const rpc = async (fn, args) => {
+  const { data, error } = await supabase.rpc(fn, args);
+  if (error) throw error;
+  return data;
+};
+export const myHouseholds = () => rpc("wf_my_households");
+export const createHousehold = (name, state) => rpc("wf_create_household", { p_name: name, p_state: state || {} });
+export const claimOldCode = (code, name) => rpc("wf_claim_code", { p_code: normalizeCode(code), p_name: name });
+export const joinWithInvite = (invite) => rpc("wf_join", { p_invite: invite.trim().toUpperCase() });
+export const inviteCode = (householdId) => rpc("wf_invite_code", { p_household: householdId });
+export const newInviteCode = (householdId) => rpc("wf_new_invite", { p_household: householdId });
+export const householdMembers = (householdId) => rpc("wf_members", { p_household: householdId });
+export const leaveHousehold = (householdId) => rpc("wf_leave", { p_household: householdId });
+export const removeMember = (householdId, userId) => rpc("wf_remove_member", { p_household: householdId, p_user: userId });
+export const deleteMyAccount = () => rpc("wf_delete_account");
+
+export async function loadKitchen(householdId) {
+  const { data, error } = await supabase.from("households").select("state, name").eq("id", householdId).maybeSingle();
+  if (error) throw error;
+  return data;   // null if it doesn't exist or you're not a member
 }
-export function setHousehold(code) {
-  const clean = normalizeCode(code);
-  if (clean) localStorage.setItem(KEY, clean);
-  return clean;
+export async function saveKitchen(householdId, state) {
+  const { error } = await supabase.from("households").update({ state, updated_at: new Date().toISOString() }).eq("id", householdId);
+  if (error) throw error;
 }
-export function clearHousehold() {
-  localStorage.removeItem(KEY);
+export async function renameHousehold(householdId, name) {
+  const { error } = await supabase.from("households").update({ name: name.trim() || "Our kitchen" }).eq("id", householdId);
+  if (error) throw error;
+}
+
+// Which household this device last had open (per signed-in person).
+const currentKey = (userId) => `wf_current_household_${userId}`;
+export function rememberHousehold(userId, householdId) {
+  try { householdId ? localStorage.setItem(currentKey(userId), householdId) : localStorage.removeItem(currentKey(userId)); } catch {}
+}
+export function rememberedHousehold(userId) {
+  try { return localStorage.getItem(currentKey(userId)) || ""; } catch { return ""; }
+}
+
+// ---- The old household-code system (only used to bring a kitchen over) ----------------
+const OLD_KEY = "wt_household_code";
+export function oldHouseholdCode() {
+  try { return localStorage.getItem(OLD_KEY) || ""; } catch { return ""; }
+}
+export function forgetOldHouseholdCode() {
+  try { localStorage.removeItem(OLD_KEY); } catch {}
 }
 // Normalize so "Smith Family", "smith-family", "SMITH  FAMILY" all match.
 export function normalizeCode(code) {
   return (code || "").trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
 }
-// A friendly but hard-to-guess code like "maple-otter-k7q2xm".
-// The random 6-character ending gives about 2 billion combinations per word pair.
-export function suggestCode() {
-  const a = ["maple", "cedar", "sage", "amber", "river", "harbor", "meadow", "juniper", "aspen", "birch", "coral", "dune", "ember", "fern", "hazel", "ivy"];
-  const b = ["otter", "finch", "heron", "willow", "bramble", "pepper", "basil", "clover", "badger", "plum", "thyme", "wren", "lark", "fig", "mint", "pine"];
-  const chars = "abcdefghjkmnpqrstuvwxyz23456789";   // no look-alikes (0/o, 1/l/i)
-  const rnd = new Uint32Array(8);
-  crypto.getRandomValues(rnd);
-  const tail = Array.from(rnd.slice(2), (n) => chars[n % chars.length]).join("");
-  return `${a[rnd[0] % a.length]}-${b[rnd[1] % b.length]}-${tail}`;
-}
-// Rough check: short or simple codes are easy for someone to guess.
-export function isWeakCode(code) {
-  return (code || "").replace(/-/g, "").length < 14;
-}
 
-// ---- Saved data -------------------------------------------------------------
-// The app reads and writes through database functions (see supabase-security.sql),
-// so nobody can list every household. Until that SQL has been run, fall back to
-// the old direct table access so the app keeps working.
-const missingFn = (error) => error && (error.code === "PGRST202" || /could not find the function/i.test(error.message || ""));
-
-export async function loadHousehold(code) {
-  const { data, error } = await supabase.rpc("wf_load", { p_code: code });
-  if (!missingFn(error)) {
-    if (error) throw error;
-    return data || null;
-  }
-  const res = await supabase.from("meal_planner").select("state").eq("device_id", code).maybeSingle();
-  if (res.error) throw res.error;
-  return res.data?.state || null;
-}
-
-export async function saveHousehold(code, state) {
-  const { error } = await supabase.rpc("wf_save", { p_code: code, p_state: state });
-  if (!missingFn(error)) {
-    if (error) throw error;
-    return;
-  }
-  const res = await supabase.from("meal_planner").upsert({ device_id: code, state, updated_at: new Date().toISOString() });
-  if (res.error) throw res.error;
-}
-
-// Move this household's data to a new code. Returns "ok", "taken", "short", "missing" or "needs-update".
-export async function moveHousehold(oldCode, newCode) {
-  const { data, error } = await supabase.rpc("wf_move", { p_old: oldCode, p_new: newCode });
-  if (missingFn(error)) return "needs-update";
-  if (error) throw error;
-  return data;
+// Link that opens the app and joins a household after signing in.
+export function inviteLink(code) {
+  return `${window.location.origin}/?join=${encodeURIComponent(code)}`;
 }
