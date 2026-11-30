@@ -1,7 +1,8 @@
 # WeeklyForkast
 
 A weekly meal planner PWA for one household. Repo: `johnsrei-png/Weekly-Prep`, branch `main`.
-Netlify auto-deploys from `main`.
+Netlify auto-deploys from `main`. Live at https://weeklyforkast.com (bought through Netlify; the old `weeklyforkast.netlify.app`
+address forwards there via `netlify.toml`). Supabase Site URL / Redirect URLs point at weeklyforkast.com.
 
 ## Working with the owner (Reid)
 - Reid isn't a developer and doesn't use a terminal. Explain changes in plain language, not code.
