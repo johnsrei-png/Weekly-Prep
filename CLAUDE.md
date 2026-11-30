@@ -19,14 +19,9 @@ Netlify auto-deploys from `main`.
   gray `bg` page with white cards (radius 18, soft shadow, no borders). Buttons are pills (`borderRadius: 999`):
   yellow = primary, 1.5px dark outline = secondary, plain icons for row actions. Phones get a bottom tab bar (`navBtn`);
   desktop gets underline tabs in the top bar (`tabBtn`). Keep page copy short; no uppercase letter-spaced labels.
-- **Recipe photos** come from Unsplash (or Pexels) via `netlify/functions/recipe-photo.js`: set `UNSPLASH_ACCESS_KEY`
-  (free, unsplash.com/developers) or `PEXELS_API_KEY` in Netlify; Unsplash wins if both are set. Claude turns each recipe
-  into a short search phrase ("Fajita Turkey Egg Bites" -> "egg bites"); recipes with the same phrase get different
-  photos. Saved on the recipe as `photoSrc: "stock"`, `photo`, `photoThumb`, `photoBy`, `photoLink`, `photoSite`
-  (`photo: ""` = looked, nothing found). Recipes without `photoSrc: "stock"` get looked up (10 per request); without a
-  key the function returns `{configured: false}` and the app shows placeholders. Unsplash rules: hotlink its URLs,
-  ping `download_location` when a photo is used (the function does), and show the photographer credit.
-  `recipePhoto(r, {h, w, radius})` renders photo or placeholder.
+- **Recipe pictures** are illustrated tiles, not photos (stock photos rarely matched home recipes): `recipeArt(r)`
+  picks an icon + colors from `ART` by dish words in the name (`ART_RULES`, dish type beats protein), then the
+  main protein in the ingredients, then the meal type. `recipePhoto(r, {h, w, radius})` renders the tile.
 - `src/MealPlanner.jsx`: almost the whole app (~2,900 lines, one component holding all state and UI). `src/supabase.js`: the
   Supabase client and household code. `src/staples.js`: the common pantry items used for autocomplete.
 - `src/CookMode.jsx`: full-screen step-by-step view (keeps the screen awake, timer buttons for times found in steps,
@@ -42,7 +37,6 @@ Netlify auto-deploys from `main`.
   - `pantry-duplicates.js`: groups pantry rows that are the same item under different names
   - `estimate-cost.js`: rough grocery cost estimate
   - `prep-plan.js`: turns the week's chosen recipes into one ordered prep-day schedule plus storage tips
-  - `recipe-photo.js`: finds Unsplash/Pexels photos for recipes (Claude picks the search phrase)
 - Install with `npm ci`. If you add or change a dependency, commit the updated `package-lock.json` with it.
 
 ## Data

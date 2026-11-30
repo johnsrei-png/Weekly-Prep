@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus, ClipboardList, ChefHat, Clock, ChevronRight } from "lucide-react";
+import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus, ClipboardList, ChefHat, Clock, ChevronRight, EggFried, Salad, Soup, Fish, Drumstick, Beef, Sandwich, Pizza, Cookie, Croissant, CupSoda, Apple, Carrot, CookingPot, Wheat, Coffee } from "lucide-react";
 import CookMode from "./CookMode.jsx";
 import { supabase, getHousehold, setHousehold, clearHousehold, normalizeCode, suggestCode, isWeakCode, loadHousehold, saveHousehold, moveHousehold } from "./supabase.js";
 import { STAPLES, STAPLE_INDEX } from "./staples.js";
@@ -74,6 +74,58 @@ function toBase(qty, unit) {
   return { val: qty, base: "count" };
 }
 function norm(s) { return (s || "").trim().toLowerCase(); }
+
+// ---- Recipe art: a colored tile with an illustration for the kind of dish ----
+// Picked from the recipe name first (dish words beat proteins: "chicken salad" is a salad),
+// then the main protein in the ingredients, then the meal type. Always accurate, no photos needed.
+const ART = {
+  egg:      { icon: EggFried,  bg: ["#FFF3C4", "#FFE08A"], fg: "#9A6400" },
+  oats:     { icon: Wheat,     bg: ["#F6EBDC", "#EBD6B8"], fg: "#8A5A2B" },
+  bakery:   { icon: Croissant, bg: ["#FBE9D7", "#F3D2AE"], fg: "#99551F" },
+  salad:    { icon: Salad,     bg: ["#E3F4DF", "#C6E8BE"], fg: "#2F6B2A" },
+  soup:     { icon: Soup,      bg: ["#FFE6D5", "#FFCBA8"], fg: "#A4441A" },
+  wrap:     { icon: Sandwich,  bg: ["#FFEBD0", "#FFD39E"], fg: "#9A5410" },
+  pizza:    { icon: Pizza,     bg: ["#FFE1D9", "#FFC1B0"], fg: "#A83A22" },
+  pasta:    { icon: CookingPot,bg: ["#FCEFD6", "#F5DBA6"], fg: "#8E5D10" },
+  fish:     { icon: Fish,      bg: ["#DDEEFB", "#BBDCF5"], fg: "#1D5F8F" },
+  poultry:  { icon: Drumstick, bg: ["#FCE8D2", "#F6CFA3"], fg: "#94531A" },
+  meat:     { icon: Beef,      bg: ["#FADDDB", "#F2BBB6"], fg: "#952B24" },
+  drink:    { icon: CupSoda,   bg: ["#F1E4FA", "#E0C7F3"], fg: "#6B2E94" },
+  coffee:   { icon: Coffee,    bg: ["#EFE3D8", "#DEC6B0"], fg: "#6B4226" },
+  sweet:    { icon: Cookie,    bg: ["#FBE3EE", "#F5C4DA"], fg: "#9B2C5E" },
+  fruit:    { icon: Apple,     bg: ["#FDE2E2", "#F9C2C2"], fg: "#A12A2A" },
+  veg:      { icon: Carrot,    bg: ["#FFE9D6", "#FFD0A8"], fg: "#A8501A" },
+  dish:     { icon: Utensils,  bg: ["#E5F2EB", "#C9E5D5"], fg: "#00693E" },
+};
+const ART_RULES = [
+  ["egg",    /\b(eggs?|omelet+e?s?|frittatas?|quiches?|scramble|shakshuka|egg bites)\b/],
+  ["drink",  /\b(smoothies?|shakes?|juice|lemonade|latte)\b/],
+  ["coffee", /\b(coffee|cold brew|espresso)\b/],
+  ["oats",   /\b(oats?|oatmeal|porridge|granola|chia|cereal|yogurt|parfait)\b/],
+  ["bakery", /\b(pancakes?|waffles?|french toast|toast|muffins?|biscuits?|scones?|bagels?|bread|croissants?)\b/],
+  ["sweet",  /\b(cookies?|brownies?|cakes?|cupcakes?|bars?|energy balls?|desserts?|pudding|cobbler|fudge|apple pie|pumpkin pie)\b/],
+  ["salad",  /\b(salads?|slaw|poke)\b/],
+  ["soup",   /\b(soups?|chili|stew|chowder|curry|bisque|ramen|pho|gumbo)\b/],
+  ["pizza",  /\b(pizzas?|flatbreads?|calzones?)\b/],
+  ["wrap",   /\b(tacos?|burritos?|quesadillas?|fajitas?|enchiladas?|wraps?|sandwich(es)?|burgers?|sliders?|pitas?|subs?|melts?|gyros?)\b/],
+  ["pasta",  /\b(pasta|spaghetti|penne|lasagna|mac|noodles?|lo mein|alfredo|ziti|gnocchi|risotto|casserole)\b/],
+  ["fish",   /\b(fish|salmon|tuna|cod|tilapia|shrimp|prawns?|halibut|seafood|crab|scallops?|mahi)\b/],
+  ["poultry",/\b(chicken|turkey|wings?|drumsticks?)\b/],
+  ["meat",   /\b(beef|steak|pork|sausage|meatballs?|bacon|ham|lamb|brisket|ribs?|meatloaf|chorizo)\b/],
+  ["fruit",  /\b(fruit|apples?|berries|berry|bananas?|peach(es)?|mango)\b/],
+  ["veg",    /\b(veggies?|vegetables?|roasted|stir.?fry|cauliflower|broccoli|zucchini|squash|sweet potato(es)?|tofu)\b/],
+];
+function recipeArt(r, mealOf) {
+  const name = String(r?.name || "").toLowerCase();
+  for (const [key, re] of ART_RULES) if (re.test(name)) return ART[key];
+  const ingr = (r?.ingredients || []).map((i) => String(i.item || "").toLowerCase()).join(" | ");
+  for (const key of ["fish", "poultry", "meat", "egg"]) {
+    const rule = ART_RULES.find(([k]) => k === key);
+    if (rule && rule[1].test(ingr)) return ART[key];
+  }
+  const meal = mealOf ? mealOf(r) : "dinner";
+  return meal === "breakfast" ? ART.bakery : meal === "lunch" ? ART.salad : (r?.tags || []).includes("snack") ? ART.fruit : ART.dish;
+}
 
 // Looser key for spotting the same pantry item under a slightly different name:
 // ignores case, punctuation, word order, simple plurals and filler words.
@@ -274,8 +326,6 @@ export default function MealPlanner() {
   const [prepPlan, setPrepPlan] = useState(null);       // saved: {week, created, names, summary, total_minutes, equipment, steps, storage, done}
   const [cook, setCook] = useState(null);               // open cook mode: {title, steps, ingredients, prep?}
   const [chatOpen, setChatOpen] = useState(false);      // chat assistant panel
-  const photoBusy = useRef(new Set());                  // recipe ids being looked up right now
-  const photosOff = useRef(false);                      // true when Pexels isn't set up yet (skip lookups this session)
   const [shopMode, setShopMode] = useState(false);      // full-screen in-store shopping view
   const [shopChecked, setShopChecked] = useState({});   // checked state within shopping mode
 
@@ -360,55 +410,19 @@ export default function MealPlanner() {
   }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, loaded, household]);
 
 
-  // ---- Automatic photos from Unsplash/Pexels (netlify/functions/recipe-photo.js) ----
-  // A recipe has a photo when photoSrc === "stock": photo (wide), photoThumb, photoBy, photoLink, photoSite.
-  // photoSrc "stock" with photo "" means we looked and found nothing. Anything else gets looked up.
-  const applyPhoto = (x, ph, extra = {}) => ({ ...x, photoSrc: "stock", photo: ph?.url || "", photoThumb: ph?.thumb || "", photoBy: ph?.by || "", photoLink: ph?.link || "", photoSite: ph?.site || "", ...extra });
-  async function fetchPhotos(list, offset = 0) {
-    const resp = await fetch("/.netlify/functions/recipe-photo", {
-      method: "POST",
-      headers: fnHeaders(),
-      body: JSON.stringify({ offset, recipes: list.map((r) => ({ id: r.id, name: r.name, ingredients: (r.ingredients || []).map((i) => i.item) })) }),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.error || "Photo lookup failed");
-    return data;
-  }
-  useEffect(() => {
-    if (!loaded || photosOff.current) return;
-    const todo = recipes.filter((r) => r.photoSrc !== "stock" && !photoBusy.current.has(r.id)).slice(0, 10);
-    if (!todo.length) return;
-    todo.forEach((r) => photoBusy.current.add(r.id));
-    (async () => {
-      try {
-        const data = await fetchPhotos(todo);
-        if (!data.configured) { photosOff.current = true; return; }
-        setRecipes((prev) => prev.map((x) => (todo.some((t) => t.id === x.id) && x.photoSrc !== "stock" ? applyPhoto(x, data.photos?.[x.id]) : x)));
-      } catch {
-        photosOff.current = true;   // e.g. offline or daily limit: try again next time the app opens
-      } finally {
-        todo.forEach((r) => photoBusy.current.delete(r.id));
-      }
-    })();
-  }, [recipes, loaded]);
-  async function changePhoto(r, mode) {
-    const update = (fn) => { setRecipes((prev) => prev.map((x) => (x.id === r.id ? fn(x) : x))); setViewRecipe((v) => (v && v.id === r.id ? fn(v) : v)); };
-    if (mode === "remove") { update((x) => applyPhoto(x, null)); return; }
-    try {
-      const offset = (r.photoTry || 0) + 1;
-      const data = await fetchPhotos([r], offset);
-      if (!data.configured) { window.alert("Photos need a free Unsplash key added in Netlify first."); return; }
-      update((x) => applyPhoto(x, data.photos?.[r.id], { photoTry: offset }));
-    } catch (e) {
-      window.alert("Couldn't get another photo: " + (e.message || e));
-    }
-  }
-  // A recipe's photo, or a soft placeholder when it has none.
-  const recipePhoto = (r, { h = 160, w = "100%", radius = 0, icon = 28 } = {}) => (
-    r?.photoSrc === "stock" && r.photo
-      ? <img src={h <= 80 && r.photoThumb ? r.photoThumb : r.photo} alt="" loading="lazy" style={{ width: w, height: h, objectFit: "cover", borderRadius: radius, display: "block", background: C.chip, flexShrink: 0 }} />
-      : <div aria-hidden="true" style={{ width: w, height: h, borderRadius: radius, background: `linear-gradient(135deg, ${C.tint}, #F4EFE3)`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Utensils size={icon} color={C.sage} strokeWidth={1.6} /></div>
-  );
+  // A recipe's picture: a colored tile with an illustration for its kind of dish.
+  const recipePhoto = (r, { h = 160, w = "100%", radius = 0 } = {}) => {
+    const art = recipeArt(r, mealOf);
+    const Icon = art.icon;
+    const size = Math.round(Math.min(h, typeof w === "number" ? w : h * 2) * (h <= 80 ? 0.5 : 0.42));
+    return (
+      <div aria-hidden="true" style={{ position: "relative", overflow: "hidden", width: w, height: h, borderRadius: radius, background: `linear-gradient(140deg, ${art.bg[0]}, ${art.bg[1]})`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        {h > 80 && <div style={{ position: "absolute", width: h * 1.1, height: h * 1.1, borderRadius: "50%", right: -h * 0.35, bottom: -h * 0.55, background: "rgba(255,255,255,.28)" }} />}
+        {h > 80 && <div style={{ position: "absolute", width: h * 0.5, height: h * 0.5, borderRadius: "50%", left: -h * 0.12, top: -h * 0.16, background: "rgba(255,255,255,.22)" }} />}
+        <Icon size={size} color={art.fg} strokeWidth={h <= 80 ? 1.8 : 1.5} style={{ position: "relative" }} />
+      </div>
+    );
+  };
 
   // ---- Prep plan + cook mode ---------------------------------------------
   // Ingredient lines for a recipe, scaled to the current servings (same as the recipe popup).
@@ -1830,7 +1844,7 @@ export default function MealPlanner() {
       <div key={r.id} style={{ gridColumn: adding ? "1 / -1" : undefined, background: C.cream, borderRadius: 18, overflow: "hidden", boxShadow: pickedUp ? `0 0 0 2px ${C.sage}` : "0 2px 12px rgba(24,20,31,.06)", display: "flex", flexDirection: "column" }}>
         <div style={{ display: adding && !isMobile ? "flex" : "block" }}>
           <div onClick={() => setViewRecipe(r)} style={{ cursor: "pointer", width: adding && !isMobile ? 220 : "100%", flexShrink: 0 }}>
-            {recipePhoto(r, { h: isMobile ? 120 : 170, radius: 0, icon: 30 })}
+            {recipePhoto(r, { h: isMobile ? 120 : 170, radius: 0 })}
           </div>
           <div style={{ padding: isMobile ? "10px 12px 10px" : "14px 16px 12px", flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 1, marginBottom: 4 }}>
@@ -2472,7 +2486,7 @@ export default function MealPlanner() {
                                 onClick={(e) => { e.stopPropagation(); if (moving) tapSlot(slotKey, true); else setViewRecipe(r); }}
                                 style={{ flex: "1 1 auto", minWidth: 0, cursor: "pointer", opacity: dragDay === slotKey ? .4 : 1, display: "flex", alignItems: "center", gap: 12 }}
                               >
-                                <div style={{ position: "relative", flexShrink: 0, filter: cooked ? "grayscale(.6) opacity(.75)" : "none" }}>{recipePhoto(r, { h: isMobile ? 54 : 52, w: isMobile ? 54 : 52, radius: 12, icon: 20 })}</div>
+                                <div style={{ position: "relative", flexShrink: 0, filter: cooked ? "grayscale(.6) opacity(.75)" : "none" }}>{recipePhoto(r, { h: isMobile ? 54 : 52, w: isMobile ? 54 : 52, radius: 12 })}</div>
                                 <div style={{ minWidth: 0, flex: 1 }}>
                                 <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.005em", display: "flex", alignItems: "center", gap: 7, color: cooked ? C.sub : C.ink, textDecoration: cooked ? "line-through" : "none", textDecorationColor: "rgba(24,20,31,.35)" }}>
                                   {rColor && <span title="Same color = same batch" style={{ width: 8, height: 8, borderRadius: "50%", background: rColor, flexShrink: 0 }} />}
@@ -3074,14 +3088,7 @@ export default function MealPlanner() {
           <div onClick={(e) => e.stopPropagation()} style={{ background: C.cream, borderRadius: isMobile ? "22px 22px 0 0" : 22, maxWidth: 560, width: "100%", maxHeight: isMobile ? "92vh" : "88vh", overflow: "auto", padding: isMobile ? "0 18px 28px" : "0 28px 28px" }}>
             {!editing && (
               <div style={{ margin: isMobile ? "0 -18px 18px" : "0 -28px 20px", position: "relative" }}>
-                {recipePhoto(viewRecipe, { h: isMobile ? 220 : 260, radius: 0, icon: 44 })}
-                <div style={{ position: "absolute", left: 12, bottom: 12, display: "flex", gap: 6 }}>
-                  <button onClick={() => changePhoto(viewRecipe, "next")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>{viewRecipe.photoSrc === "stock" && viewRecipe.photo ? "Try another photo" : "Find a photo"}</button>
-                  {viewRecipe.photoSrc === "stock" && viewRecipe.photo && <button onClick={() => changePhoto(viewRecipe, "remove")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Remove photo</button>}
-                </div>
-                {viewRecipe.photoSrc === "stock" && viewRecipe.photo && viewRecipe.photoBy && (
-                  <a href={viewRecipe.photoLink} target="_blank" rel="noopener noreferrer" style={{ position: "absolute", right: 10, bottom: 12, fontSize: 11, color: "#fff", textShadow: "0 1px 3px rgba(0,0,0,.6)", textDecoration: "none" }}>Photo: {viewRecipe.photoBy} / {viewRecipe.photoSite || "Unsplash"}</a>
-                )}
+                {recipePhoto(viewRecipe, { h: isMobile ? 180 : 210, radius: 0 })}
               </div>
             )}
             {editing && <div style={{ height: isMobile ? 18 : 26 }} />}
