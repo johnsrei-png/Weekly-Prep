@@ -62,10 +62,12 @@ address forwards there via `netlify.toml`). Supabase Site URL / Redirect URLs po
 - `@playwright/test` is pinned to the preinstalled browser's version (1.63.0); don't bump it casually.
 
 ## Data
-- **Accounts (Supabase Auth, email + password).** Supabase's "Confirm email" is turned off, so sign-up needs no email
-  (email templates are locked without a custom SMTP sender). Forgot-password emails a reset link; the app spots
-  `type=recovery` in the link (`openedFromPasswordReset`) and shows `NewPassword`. A 6-digit email code could be added
-  later once a custom SMTP sender (e.g. Brevo) is set up. Households belong to their members (`supabase-accounts.sql`):
+- **Email:** Supabase sends auth emails through Brevo SMTP (`smtp-relay.brevo.com:587`, sender `noreply@weeklyforkast.com`,
+  domain authenticated with DKIM/DMARC records in Netlify DNS). ImprovMX forwards all `*@weeklyforkast.com` mail to Reid's
+  Gmail (MX + SPF records in Netlify DNS). Supabase email templates are now editable.
+- **Accounts (Supabase Auth, email + password).** Supabase's "Confirm email" is turned off, so sign-up needs no email. Forgot-password emails a reset link; the app spots
+  `type=recovery` in the link (`openedFromPasswordReset`) and shows `NewPassword`. A 6-digit email code could now be added
+  (the Brevo sender is set up). Households belong to their members (`supabase-accounts.sql`):
   tables `wf_households` (`state` jsonb, `name`, `invite_code`) and `wf_household_members` (`role` owner/member), with Row
   Level Security so people only see households they're in. Everything else goes through `wf_*` functions
   (`wf_my_households`, `wf_create_household`, `wf_claim_code` (brings a kitchen over from the old household-code table
