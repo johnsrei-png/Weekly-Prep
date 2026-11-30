@@ -28,10 +28,11 @@ Netlify auto-deploys from `main`.
     receipts...). It returns one big object that `MealPlanner` shares through `src/state/KitchenContext.js`;
     screens read what they need with `const { plan, cookMeal, ... } = useKitchen()`.
   - `src/tabs/`: `PlanTab`, `GroceryTab`, `RecipesTab`, `PantryTab`. `src/components/`: `TopBar`, `BottomNav`,
-    `RecipeModal`, `CookedNote`, `CookModeHost`, `ShoppingMode`, `HouseholdSetup`, `Empty`.
+    `RecipeModal`, `CookedNote`, `CookModeHost`, `ShoppingMode`, `Empty`, and the account screens `SignIn`,
+    `NewPassword`, `Onboarding`, `HouseholdMenu`, `AuthLayout`.
   - `src/lib/`: pure helpers: `units.js` (conversion, formatting, `nameKey`), `art.js` (dish illustrations),
     `constants.js`, `seedRecipes.js`, `images.js`. `src/theme.js`: colors `C`, fonts, small style helpers.
-  - `src/supabase.js`: Supabase client and household code. `src/staples.js`: common pantry items for autocomplete.
+  - `src/supabase.js`: Supabase client, sign-in and household helpers. `src/staples.js`: common pantry items for autocomplete.
   - New data or actions go in `useKitchenState` and must be added to its returned object.
 - `src/CookMode.jsx`: full-screen step-by-step view (keeps the screen awake, timer buttons for times found in steps,
   beep/vibrate). Used by the recipe popup's Cook mode button and by the saved prep plan.
