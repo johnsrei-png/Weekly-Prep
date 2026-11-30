@@ -14,11 +14,13 @@ export default async (req) => {
     return json({ error: "Invalid JSON" }, 400);
   }
 
-  const { imageBase64, mediaType = "image/jpeg" } = body;
+  const { imageBase64, mediaType = "image/jpeg", pantry = [] } = body;
+  // Names already in the pantry, so the model can flag receipt lines that are the same thing.
+  const pantryNames = [...new Set((Array.isArray(pantry) ? pantry : []).map((n) => String(n || "").trim()).filter(Boolean))].slice(0, 300);
   if (!imageBase64) return json({ error: "No image provided" }, 400);
 
   const instruction = `This image is a grocery store receipt (often Hy-Vee or similar US chains). Extract the FOOD and KITCHEN items purchased and return them as a JSON array. Each item:
-{ "item": "plain lowercase item name", "qty": number, "unit": "oz|lb|g|kg|cup|can|bunch|head|pint|bag|" }
+{ "item": "plain lowercase item name", "qty": number, "unit": "oz|lb|g|kg|cup|can|bunch|head|pint|bag|", "match": "exact pantry name or omit" }
 
 IMPORTANT — how these receipts are laid out:
 - Each purchased item is the line that has an item description AND a price (often with a long item/UPC number in the middle, and a trailing "F" or "T" tax flag).
@@ -32,6 +34,12 @@ Decode abbreviations to normal food names using context. Examples of the style y
 - Dropped vowels/truncations are common: expand them to the obvious word.
 - "MEAT-KEY ENTERED", "PRODUCE-KEY ENTERED", or similar "-KEY ENTERED" lines are manually keyed items with NO real product name — SKIP them entirely; do NOT output a vague item like "meat".
 - If truly unclear, make your best plain-English guess. But never output a bare generic category word ("meat", "produce", "grocery", "deli") with no specific product — skip those lines instead of guessing a category.
+
+MATCHING TO THE PANTRY:
+The household already has these items in their pantry: ${pantryNames.length ? pantryNames.map((n) => JSON.stringify(n)).join(", ") : "(none)"}
+- If a receipt item is the SAME product as one of those pantry items, just named differently (plural vs singular, word order, brand, "organic", "fresh", abbreviations, e.g. "chicken breasts" = "boneless chicken breast", "eggs" = "large eggs", "shredded cheddar" = "cheddar cheese, shredded"), set "match" to that pantry name copied EXACTLY.
+- Only match when it would make sense to keep them as one pantry row. Do NOT match different products that share a word: "garlic" is not "garlic powder" or "roasted garlic hummus"; "chicken breast" is not "chicken thighs"; "milk" is not "almond milk"; "egg whites" is not "eggs".
+- If there is no clear match, leave "match" out.
 
 Rules:
 - EXCLUDE all noise lines listed above and any non-grocery lines.
@@ -105,6 +113,8 @@ Rules:
         item: String(x.item).trim(),
         qty: typeof x.qty === "number" && x.qty > 0 ? x.qty : 1,
         unit: (x.unit || "").trim(),
+        // only keep a match that really is one of the pantry names we sent
+        match: matchName(x.match, pantryNames),
       }));
 
     return json({ items });
@@ -112,6 +122,13 @@ Rules:
     return json({ error: "Request failed", detail: String(e) }, 500);
   }
 };
+
+// Return the pantry name the model pointed at (case-insensitive), or "" if it isn't one.
+function matchName(m, names) {
+  const t = String(m || "").trim().toLowerCase();
+  if (!t) return "";
+  return names.find((n) => n.toLowerCase() === t) || "";
+}
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {

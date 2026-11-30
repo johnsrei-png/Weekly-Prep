@@ -73,6 +73,35 @@ function toBase(qty, unit) {
   return { val: qty, base: "count" };
 }
 function norm(s) { return (s || "").trim().toLowerCase(); }
+// Looser key for spotting the same pantry item under a slightly different name:
+// ignores case, punctuation, word order, simple plurals and filler words.
+const NAME_FILLER = new Set(["organic", "fresh", "large", "small", "medium", "whole", "the", "of", "a", "an"]);
+function nameKey(s) {
+  return norm(s)
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .split(/\s+/)
+    .filter((w) => w && !NAME_FILLER.has(w))
+    .map((w) => (w.length > 3 && w.endsWith("ies") ? w.slice(0, -3) + "y"
+      : w.length > 4 && /(ches|shes|oes)$/.test(w) ? w.slice(0, -2)
+      : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
+    .sort()
+    .join(" ");
+}
+// Add qty/unit into an existing pantry row, converting when both are weight or both volume.
+function addIntoPantryRow(row, qty, unit) {
+  const a = toBase(parseFloat(row.qty) || 0, row.unit);
+  const b = toBase(parseFloat(qty) || 0, unit);
+  let total;
+  if (a.base === b.base && a.base !== "count") total = (a.val + b.val) / (toBase(1, row.unit).val || 1);
+  else total = (parseFloat(row.qty) || 0) + (parseFloat(qty) || 0);
+  return { ...row, qty: String(Math.round(total * 100) / 100) };
+}
+// Can these two units be added together sensibly?
+function unitsCompatible(u1, u2) {
+  const a = toBase(1, u1).base, b = toBase(1, u2).base;
+  if (a !== b) return false;
+  return a !== "count" || (u1 || "") === (u2 || "");
+}
 // Split a freeform snack ("apple + peanut butter", "carrots and hummus") into items.
 function splitSnack(text) {
   return (text || "")
@@ -931,11 +960,20 @@ export default function MealPlanner() {
       const resp = await fetch("/.netlify/functions/parse-receipt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64: base64, mediaType }),
+        body: JSON.stringify({ imageBase64: base64, mediaType, pantry: inventory.map((inv) => inv.item) }),
       });
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || "Couldn't read that receipt");
-      const items = (data.items || []).map((it) => ({ ...it, include: true }));
+      const items = (data.items || []).map((it) => {
+        // Use Claude's suggested pantry match; otherwise fall back to a near-identical name.
+        let match = it.match && inventory.some((inv) => norm(inv.item) === norm(it.match)) ? it.match : "";
+        if (!match) {
+          const k = nameKey(it.item);
+          const hit = k && inventory.find((inv) => nameKey(inv.item) === k);
+          if (hit) match = hit.item;
+        }
+        return { ...it, match, combine: !!match, include: true };
+      });
       if (!items.length) throw new Error("No food items found on that receipt");
       setReceiptItems(items);
     } catch (e) {
@@ -961,12 +999,12 @@ export default function MealPlanner() {
     setInventory((prev) => {
       const next = [...prev];
       chosen.forEach((it) => {
-        // merge into an existing pantry row with the same name AND same unit
-        const idx = next.findIndex((inv) => norm(inv.item) === norm(it.item) && (inv.unit || "") === (it.unit || ""));
+        // 1) the user agreed to combine with a suggested pantry item
+        let idx = it.match && it.combine ? next.findIndex((inv) => norm(inv.item) === norm(it.match)) : -1;
+        // 2) otherwise merge into a row with the same name and a compatible unit
+        if (idx < 0) idx = next.findIndex((inv) => norm(inv.item) === norm(it.item) && unitsCompatible(inv.unit, it.unit));
         if (idx >= 0) {
-          const cur = parseFloat(next[idx].qty) || 0;
-          const add = parseFloat(it.qty) || 0;
-          next[idx] = { ...next[idx], qty: String(Math.round((cur + add) * 100) / 100) };
+          next[idx] = addIntoPantryRow(next[idx], it.qty, it.unit);
         } else {
           next.push({ item: it.item.trim(), qty: String(it.qty || 1), unit: it.unit || "", lowAt: "" });
         }
@@ -2448,7 +2486,7 @@ export default function MealPlanner() {
               {receiptItems && (
                 <div style={{ marginTop: 16, borderTop: `1px solid ${C.line}`, paddingTop: 14 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
-                    <span style={{ fontSize: 13, color: C.sub }}>{receiptItems.filter((i) => i.include).length} of {receiptItems.length} selected · uncheck any you don't want, edit as needed</span>
+                    <span style={{ fontSize: 13, color: C.sub }}>{receiptItems.filter((i) => i.include).length} of {receiptItems.length} selected · uncheck any you don't want, edit as needed{receiptItems.some((i) => i.include && i.match && i.combine) ? ` · ${receiptItems.filter((i) => i.include && i.match && i.combine).length} will combine with pantry items` : ""}</span>
                   </div>
                   <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
                     {receiptItems.map((it, idx) => (
@@ -2456,7 +2494,8 @@ export default function MealPlanner() {
                         <button onClick={() => toggleReceiptItem(idx)} style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, marginTop: isMobile ? 2 : 0, border: `2px solid ${it.include ? C.sage : C.line}`, background: it.include ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
                           {it.include && <Check size={14} color="#fff" />}
                         </button>
-                        <div style={{ flex: 1, display: "flex", flexDirection: isMobile ? "column" : "row", gap: 6, minWidth: 0 }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: 6, minWidth: 0 }}>
                           <input value={it.item} onChange={(e) => editReceiptItem(idx, "item", e.target.value)} placeholder="item" style={{ flex: isMobile ? "1 1 auto" : "2 1 100px", width: isMobile ? "100%" : "auto", padding: "7px 9px", borderRadius: 7, border: `1px solid ${C.line}`, fontSize: 13, background: C.cream }} />
                           <div style={{ display: "flex", gap: 6 }}>
                             <input value={it.qty} onChange={(e) => editReceiptItem(idx, "qty", e.target.value)} placeholder="qty" style={{ flex: isMobile ? "1 1 0" : "0 1 50px", width: isMobile ? "auto" : undefined, padding: "7px 9px", borderRadius: 7, border: `1px solid ${C.line}`, fontSize: 13, background: C.cream, minWidth: 0 }} />
@@ -2464,6 +2503,18 @@ export default function MealPlanner() {
                               {["", "oz", "lb", "g", "kg", "cup", "can", "bunch", "head", "pint", "bag"].map((u) => <option key={u || "each"} value={u}>{u || "each"}</option>)}
                             </select>
                           </div>
+                        </div>
+                        {it.match && it.include && (() => {
+                          const have = inventory.find((inv) => norm(inv.item) === norm(it.match));
+                          const pill = (on) => ({ padding: "4px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer", border: `1px solid ${on ? C.sage : C.line}`, background: on ? C.sage : "transparent", color: on ? "#fff" : C.ink, fontWeight: on ? 600 : 400 });
+                          return (
+                            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 7, fontSize: 12, color: C.sub }}>
+                              <span>Same as <b style={{ color: C.ink }}>{it.match}</b>{have ? ` (${fmtQty(parseFloat(have.qty) || 0)}${have.unit ? " " + have.unit : ""})` : ""} in your pantry?</span>
+                              <button onClick={() => editReceiptItem(idx, "combine", true)} style={pill(it.combine)}>Combine</button>
+                              <button onClick={() => editReceiptItem(idx, "combine", false)} style={pill(!it.combine)}>Keep separate</button>
+                            </div>
+                          );
+                        })()}
                         </div>
                       </div>
                     ))}
