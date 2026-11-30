@@ -23,7 +23,6 @@ Netlify auto-deploys from `main`.
   - `parse-receipt.js`: receipt photo to pantry items, plus a suggested `match` to an existing pantry name
   - `pantry-duplicates.js`: groups pantry rows that are the same item under different names
   - `estimate-cost.js`: rough grocery cost estimate
-  - `generate-recipe.js`: no longer called by the UI
 - `package-lock.json` is out of sync (missing `vite-plugin-pwa`), so `npm ci` fails. Use `npm install`.
 
 ## Data
@@ -41,4 +40,3 @@ Netlify auto-deploys from `main`.
 ## Ideas not built yet
 - Busy-night tags (15 minutes or less / crockpot), "add purchased to pantry" from the checked grocery list, natural-language quick pantry entry.
 - Weekly budget mode, live shared grocery list (Supabase realtime), pantry expiration dates.
-- Cleanup: `generateRecipes` / `generateFromExisting` in `MealPlanner.jsx` are dead code (and use the old plan shape).

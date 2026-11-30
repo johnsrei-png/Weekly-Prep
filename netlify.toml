@@ -8,9 +8,6 @@
   # (Netlify allows up to 26s on the free tier when set explicitly.)
   node_bundler = "esbuild"
 
-[functions."generate-recipe"]
-  timeout = 26
-
 [functions."chat"]
   timeout = 26
 

@@ -206,11 +206,8 @@ export default function MealPlanner() {
   const [catPickup, setCatPickup] = useState(null);  // recipe id "picked up" to assign to a category
   const [newCatInput, setNewCatInput] = useState("");
   const [extraInput, setExtraInput] = useState("");
-  const [diet, setDiet] = useState("anything");
   const [defaultServings, setDefaultServings] = useState(4);
   const [loaded, setLoaded] = useState(false);
-  const [generating, setGenerating] = useState(false);
-  const [genError, setGenError] = useState("");
   const [newInv, setNewInv] = useState({ item: "", qty: "", unit: "oz", lowAt: "" });
   const [showSuggest, setShowSuggest] = useState(false);
   const [notDupes, setNotDupes] = useState([]);     // pantry name groups the user said are NOT duplicates
@@ -343,53 +340,6 @@ export default function MealPlanner() {
     }
   }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, loaded, household]);
 
-  const filteredRecipes = useMemo(() => {
-    if (diet === "anything") return recipes;
-    return recipes.filter((r) => r.tags?.includes(diet));
-  }, [recipes, diet]);
-
-  // ---- AI recipe generation -----------------------------------------------
-  async function generateRecipes(n = 7) {
-    setGenerating(true);
-    setGenError("");
-    try {
-      const resp = await fetch("/.netlify/functions/generate-recipe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          count: n, diet, servings: defaultServings,
-          avoid: recipes.map((r) => r.name),
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || "Generation failed");
-      const fresh = data.recipes || [];
-      setRecipes((prev) => [...fresh, ...prev]);
-      // auto-fill the week with the new recipes
-      const next = {};
-      DAYS.forEach((d, i) => {
-        const r = fresh[i % fresh.length];
-        if (r) next[d] = { recipeId: r.id, servings: r.servings || defaultServings };
-      });
-      setPlan(next);
-      setChecked({});
-    } catch (e) {
-      setGenError(String(e.message || e));
-    } finally {
-      setGenerating(false);
-    }
-  }
-
-  function generateFromExisting() {
-    const pool = [...filteredRecipes].sort(() => Math.random() - 0.5);
-    const next = {};
-    DAYS.forEach((d, i) => {
-      const r = pool[i % pool.length];
-      if (r) next[d] = { recipeId: r.id, servings: defaultServings };
-    });
-    setPlan(next);
-    setChecked({});
-  }
 
   // ---- Plan my week: pantry-first, ingredient-sharing, favorites ----------
   const mealOf = (r) => {
