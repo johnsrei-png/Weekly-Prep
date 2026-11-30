@@ -29,6 +29,13 @@
 [functions."prep-plan"]
   timeout = 26
 
+# The old Netlify address forwards to the real one (keeps ?join= invite links working).
+[[redirects]]
+  from = "https://weeklyforkast.netlify.app/*"
+  to = "https://weeklyforkast.com/:splat"
+  status = 301
+  force = true
+
 [[redirects]]
   from = "/*"
   to = "/index.html"
