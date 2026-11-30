@@ -3,6 +3,8 @@
 // reply and optionally one or more structured recipes the UI can add to the plan.
 // Set ANTHROPIC_API_KEY in Netlify > Site settings > Environment variables.
 
+import { guard } from "../lib/guard.js";
+
 export default async (req) => {
   if (req.method !== "POST") {
     return json({ error: "Method not allowed" }, 405);
@@ -10,6 +12,10 @@ export default async (req) => {
 
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return json({ error: "Server missing ANTHROPIC_API_KEY" }, 500);
+
+  // Only this site, with a real household code, under the daily limit.
+  const blocked = await guard(req);
+  if (blocked) return blocked;
 
   let body;
   try {

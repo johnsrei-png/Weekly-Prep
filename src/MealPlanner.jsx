@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus } from "lucide-react";
-import { supabase, getHousehold, setHousehold, clearHousehold, normalizeCode, suggestCode } from "./supabase.js";
+import { supabase, getHousehold, setHousehold, clearHousehold, normalizeCode, suggestCode, isWeakCode, loadHousehold, saveHousehold, moveHousehold } from "./supabase.js";
 import { STAPLES, STAPLE_INDEX } from "./staples.js";
 
 // ---- Seed recipe bank (used offline / as fallback) ------------------------
@@ -302,8 +302,13 @@ export default function MealPlanner() {
     setNotDupes(s.notDupes || []);
   }
 
+  // Which household the state on screen was loaded from. Saving is only allowed
+  // when it matches, so switching codes can never write one kitchen over another.
+  const loadedFor = useRef(null);
+
   useEffect(() => {
     (async () => {
+      loadedFor.current = null;
       setLoaded(false);
       setLoadError(null);
       if (supabase) {
@@ -312,14 +317,14 @@ export default function MealPlanner() {
         // writes an empty kitchen over the real saved data.
         let data = null;
         try {
-          const res = await supabase.from("meal_planner").select("*").eq("device_id", household).maybeSingle();
-          if (res.error) throw res.error;
-          data = res.data;
+          const state = await loadHousehold(household);
+          data = state ? { state } : null;
         } catch (e) {
           setLoadError(String(e?.message || e || "Couldn't reach saved data"));
           return;
         }
         if (data?.state) applyState(data.state);
+        loadedFor.current = household;
       } else {
         const raw = localStorage.getItem("wt_state");
         if (raw) applyState(JSON.parse(raw));
@@ -333,8 +338,8 @@ export default function MealPlanner() {
     if (!loaded) return;
     const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes };
     if (supabase) {
-      if (!household) return;
-      supabase.from("meal_planner").upsert({ device_id: household, state, updated_at: new Date().toISOString() }).then(() => {});
+      if (!household || loadedFor.current !== household) return;
+      saveHousehold(household, state).catch(() => {});
     } else {
       localStorage.setItem("wt_state", JSON.stringify(state));
     }
@@ -395,7 +400,7 @@ export default function MealPlanner() {
     try {
       // Step 1: outline
       const r1 = await fetch("/.netlify/functions/plan-week", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: fnHeaders(),
         body: JSON.stringify({ ...base, mode: "outline", slots, distinct, favorites, avoidNames, usePantry: planOpts.usePantry, useFavorites: planOpts.useFavorites && favorites.length > 0 }),
       });
       const d1 = await r1.json();
@@ -413,7 +418,7 @@ export default function MealPlanner() {
       const stamp = Date.now();
       const results = await Promise.allSettled(newList.map(async (n) => {
         const resp = await fetch("/.netlify/functions/plan-week", {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: fnHeaders(),
           body: JSON.stringify({ ...base, mode: "recipe", recipe: n, others: [...new Set(allNames.filter((x) => x !== n.name))], shared }),
         });
         const d = await resp.json();
@@ -500,7 +505,7 @@ export default function MealPlanner() {
       });
       const resp = await fetch("/.netlify/functions/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: fnHeaders(),
         body: JSON.stringify({
           messages: nextLog.map((m) => ({ role: m.role, content: m.content })),
           pantry: inventory,
@@ -622,6 +627,31 @@ export default function MealPlanner() {
   }
 
   // ---- Household ----------------------------------------------------------
+  // Headers for calls to our Netlify functions: they check the household code
+  // so strangers can't use the AI features (and the API bill).
+  function fnHeaders() {
+    return { "Content-Type": "application/json", "x-household": supabase && household && household !== "local" ? household : "" };
+  }
+  async function strengthenCode() {
+    if (!supabase || !household) return;
+    const next = suggestCode();
+    if (!window.confirm(`Switch your household code to:\n\n${next}\n\nYour data moves with it. Other phones or computers will need to enter the new code once.`)) return;
+    try {
+      const res = await moveHousehold(household, next);
+      if (res === "ok") {
+        setHousehold(next);
+        setHouseholdState(next);
+        setShowHousehold(false);
+        window.alert(`Done! Your new code is:\n\n${next}\n\nWrite it down and enter it on your other devices.`);
+      } else if (res === "needs-update") {
+        window.alert("This needs the database security update first (supabase-security.sql).");
+      } else {
+        window.alert("Couldn't change the code (" + res + "). Please try again.");
+      }
+    } catch (e) {
+      window.alert("Couldn't change the code: " + (e?.message || e));
+    }
+  }
   function joinHousehold(code) {
     const clean = setHousehold(code);
     if (!clean) return;
@@ -647,10 +677,9 @@ export default function MealPlanner() {
     setUpdating(true);
     // 1) Flush current state to Supabase and wait for confirmation.
     try {
-      if (supabase && household) {
+      if (supabase && household && loadedFor.current === household) {
         const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes };
-        const { error } = await supabase.from("meal_planner").upsert({ device_id: household, state, updated_at: new Date().toISOString() });
-        if (error) throw error;
+        await saveHousehold(household, state);
       }
     } catch (e) {
       // If the save fails, STOP — don't wipe caches and reload over unsaved data.
@@ -914,7 +943,7 @@ export default function MealPlanner() {
       const { base64, mediaType } = await fileToCompressedBase64(file);
       const resp = await fetch("/.netlify/functions/parse-receipt", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: fnHeaders(),
         body: JSON.stringify({ imageBase64: base64, mediaType, pantry: inventory.map((inv) => inv.item) }),
       });
       const data = await resp.json();
@@ -1014,7 +1043,7 @@ export default function MealPlanner() {
     try {
       const resp = await fetch("/.netlify/functions/pantry-duplicates", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: fnHeaders(),
         body: JSON.stringify({ items: inventory.map(({ item, qty, unit }) => ({ item, qty, unit })) }),
       });
       const data = await resp.json().catch(() => ({}));
@@ -1402,7 +1431,7 @@ export default function MealPlanner() {
       const { base64, mediaType } = await fileToCompressedBase64(file);
       const resp = await fetch("/.netlify/functions/parse-recipe", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: fnHeaders(),
         body: JSON.stringify({ imageBase64: base64, mediaType }),
       });
       const data = await resp.json();
@@ -1438,7 +1467,7 @@ export default function MealPlanner() {
     try {
       const resp = await fetch("/.netlify/functions/estimate-cost", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: fnHeaders(),
         body: JSON.stringify({ items }),
       });
       const data = await resp.json();
@@ -1700,6 +1729,15 @@ export default function MealPlanner() {
                     width: "100%", padding: "9px", background: C.sage, color: "#fff", border: "none", borderRadius: 8,
                     fontSize: 13, fontWeight: 600, cursor: normalizeCode(codeInput) ? "pointer" : "not-allowed", opacity: normalizeCode(codeInput) ? 1 : .5, marginBottom: 8,
                   }}>Switch kitchen</button>
+                  {isWeakCode(household) && (
+                    <div style={{ fontSize: 12, color: "#8A5A1E", background: "#FBF1DC", border: `1px solid ${C.clay}`, borderRadius: 8, padding: "7px 9px", marginBottom: 8, lineHeight: 1.4 }}>
+                      This code is short, so someone could guess it.
+                    </div>
+                  )}
+                  <button onClick={strengthenCode} style={{
+                    width: "100%", padding: "8px", background: "transparent", color: C.sageD, border: `1px solid ${C.line}`, borderRadius: 8,
+                    fontSize: 12.5, fontWeight: 600, cursor: "pointer", marginBottom: 8,
+                  }}>Switch to a stronger code</button>
                   <button onClick={leaveHousehold} style={{
                     width: "100%", padding: "8px", background: "transparent", color: C.sub, border: `1px solid ${C.line}`, borderRadius: 8,
                     fontSize: 12.5, cursor: "pointer",

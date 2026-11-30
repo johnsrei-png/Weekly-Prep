@@ -17,6 +17,8 @@ Netlify auto-deploys from `main`.
   Supabase client and household code. `src/staples.js`: the common pantry items used for autocomplete.
 - `netlify/functions/*.js`: serverless functions that call the Anthropic API (`ANTHROPIC_API_KEY` env var, model
   `claude-sonnet-5`). **Every new function needs a `timeout = 26` entry in `netlify.toml`** (Netlify's limit).
+  **Every AI function must call `guard(req)` from `netlify/lib/guard.js` first** (same-site check, real household code
+  from the `x-household` header, daily limit `AI_DAILY_LIMIT`, default 150). The app sends that header via `fnHeaders()`.
   - `chat.js`: the assistant on the Meal Plan tab
   - `plan-week.js`: "Plan my week", in two steps: `mode: "outline"`, then one `mode: "recipe"` call per new recipe, run in parallel
   - `parse-recipe.js`: recipe photo to recipe
@@ -28,6 +30,10 @@ Netlify auto-deploys from `main`.
 ## Data
 - Saved as one `state` object: in Supabase table `meal_planner` (row keyed by the shared **household code**), or in
   `localStorage["wt_state"]` when the Supabase env vars are absent.
+- **Security:** the table is closed to the public key (`supabase-security.sql`). The app only reads/writes via the
+  `wf_load` / `wf_save` / `wf_move` database functions, wrapped in `src/supabase.js` (`loadHousehold`, `saveHousehold`,
+  `moveHousehold`). Never query `meal_planner` directly from the app.
+- Saving only happens when `loadedFor.current === household`, so switching codes can't overwrite another kitchen.
 - **When adding a saved field**, update all three places: `applyState`, the persist `useEffect` (state object
   and dependency list), and `forceUpdate`.
 - Plans: `weeks.this` / `weeks.next`, shaped `plan[day][breakfast|lunch|dinner] = { recipeId, servings, cooked? }`,

@@ -2,11 +2,17 @@
 // WeeklyForkast's structured recipe format using Claude's vision capability.
 // Expects POST { imageBase64, mediaType } and returns { recipe }.
 
+import { guard } from "../lib/guard.js";
+
 export default async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return json({ error: "Server missing ANTHROPIC_API_KEY" }, 500);
+
+  // Only this site, with a real household code, under the daily limit.
+  const blocked = await guard(req);
+  if (blocked) return blocked;
 
   let body;
   try {

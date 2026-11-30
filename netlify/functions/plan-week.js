@@ -8,6 +8,8 @@
 //                     these in parallel, one per new recipe.
 // Set ANTHROPIC_API_KEY in Netlify > Site settings > Environment variables.
 
+import { guard } from "../lib/guard.js";
+
 const MODEL = "claude-sonnet-5";
 
 export default async (req) => {
@@ -15,6 +17,10 @@ export default async (req) => {
 
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return json({ error: "Server missing ANTHROPIC_API_KEY" }, 500);
+
+  // Only this site, with a real household code, under the daily limit.
+  const blocked = await guard(req);
+  if (blocked) return blocked;
 
   let body;
   try {
