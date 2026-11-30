@@ -213,6 +213,10 @@ export default function MealPlanner() {
   const [genError, setGenError] = useState("");
   const [newInv, setNewInv] = useState({ item: "", qty: "", unit: "oz", lowAt: "" });
   const [showSuggest, setShowSuggest] = useState(false);
+  const [notDupes, setNotDupes] = useState([]);     // pantry name groups the user said are NOT duplicates
+  const [dupGroups, setDupGroups] = useState(null);   // [{keep, items:[names]}] suggestions awaiting review
+  const [dupLoading, setDupLoading] = useState(false);
+  const [dupError, setDupError] = useState("");
   const [mergeFrom, setMergeFrom] = useState(null);   // index of pantry item being merged into another
   const [pantrySearch, setPantrySearch] = useState("");
   const [viewRecipe, setViewRecipe] = useState(null);
@@ -298,6 +302,7 @@ export default function MealPlanner() {
     if (s.recipeCats) setRecipeCats(s.recipeCats);
     setRecipeCatMap(s.recipeCatMap || {});
     setGroceryMerges(s.groceryMerges || {});
+    setNotDupes(s.notDupes || []);
   }
 
   useEffect(() => {
@@ -329,14 +334,14 @@ export default function MealPlanner() {
   // ---- Persist on any change ----------------------------------------------
   useEffect(() => {
     if (!loaded) return;
-    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges };
+    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes };
     if (supabase) {
       if (!household) return;
       supabase.from("meal_planner").upsert({ device_id: household, state, updated_at: new Date().toISOString() }).then(() => {});
     } else {
       localStorage.setItem("wt_state", JSON.stringify(state));
     }
-  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, loaded, household]);
+  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, loaded, household]);
 
   const filteredRecipes = useMemo(() => {
     if (diet === "anything") return recipes;
@@ -693,7 +698,7 @@ export default function MealPlanner() {
     // 1) Flush current state to Supabase and wait for confirmation.
     try {
       if (supabase && household) {
-        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges };
+        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes };
         const { error } = await supabase.from("meal_planner").upsert({ device_id: household, state, updated_at: new Date().toISOString() });
         if (error) throw error;
       }
@@ -1049,6 +1054,71 @@ export default function MealPlanner() {
     });
     setMergeFrom(null);
   }
+  // ---- Find duplicate pantry rows ------------------------------------------
+  const dupKey = (names) => names.map(norm).sort().join("|");
+  async function findDuplicates() {
+    setDupError("");
+    setDupGroups(null);
+    setDupLoading(true);
+    let groups = [];
+    try {
+      const resp = await fetch("/.netlify/functions/pantry-duplicates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: inventory.map(({ item, qty, unit }) => ({ item, qty, unit })) }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || "Couldn't check for duplicates");
+      // keep only names that are still in the pantry
+      const have = new Set(inventory.map((inv) => norm(inv.item)));
+      groups = (data.groups || [])
+        .map((g) => ({ ...g, items: (g.items || []).filter((n) => have.has(norm(n))) }))
+        .filter((g) => g.items.length > 1);
+    } catch (e) {
+      setDupError(String(e.message || e) + " (showing only exact-name matches)");
+    }
+    // Backup: rows whose names are near-identical (plurals, word order, "organic").
+    const used = new Set(groups.flatMap((g) => g.items.map(norm)));
+    const byKey = {};
+    inventory.forEach((inv) => {
+      const k = nameKey(inv.item);
+      if (k && !used.has(norm(inv.item))) (byKey[k] ||= []).push(inv.item);
+    });
+    Object.values(byKey).forEach((names) => {
+      if (names.length > 1) groups.push({ keep: names[0], items: names });
+    });
+    const skip = new Set(notDupes);
+    setDupGroups(groups.filter((g) => g.items.length > 1 && !skip.has(dupKey(g.items))));
+    setDupLoading(false);
+  }
+  function setDupKeep(gi, name) {
+    setDupGroups((prev) => prev.map((g, i) => (i === gi ? { ...g, keep: name } : g)));
+  }
+  function combineDupGroup(gi) {
+    const g = dupGroups?.[gi];
+    if (!g) return;
+    const members = new Set(g.items.map(norm));
+    setInventory((prev) => {
+      const rows = prev.filter((inv) => members.has(norm(inv.item)));
+      if (rows.length < 2) return prev;
+      const target = rows.find((r) => norm(r.item) === norm(g.keep)) || rows[0];
+      let merged = { ...target };
+      rows.forEach((r) => {
+        if (r === target) return;
+        merged = addIntoPantryRow(merged, r.qty, r.unit);
+        if (!merged.lowAt && r.lowAt) merged.lowAt = r.lowAt;
+      });
+      return prev.flatMap((inv) => (inv === target ? [merged] : rows.includes(inv) ? [] : [inv]));
+    });
+    setDupGroups((prev) => prev.filter((_, i) => i !== gi));
+  }
+  function dismissDupGroup(gi) {
+    const g = dupGroups?.[gi];
+    if (!g) return;
+    setNotDupes((prev) => [...new Set([...prev, dupKey(g.items)])]);
+    setDupGroups((prev) => prev.filter((_, i) => i !== gi));
+  }
+
   function toggleCheck(key) { setChecked({ ...checked, [key]: !checked[key] }); }
 
   // ---- Extras: non-pantry grocery add-ons (paper towels, coffee, etc.) ----
@@ -2565,6 +2635,46 @@ export default function MealPlanner() {
               <Empty C={C} icon={Package} title="Your pantry is empty." sub="Add staples like oil, rice, or spices you keep on hand." />
             ) : (
               <>
+                {inventory.length > 1 && (
+                  <div style={{ marginBottom: 10, fontFamily: uiFont }}>
+                    {dupGroups === null ? (
+                      <button onClick={findDuplicates} disabled={dupLoading} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", background: "transparent", color: dupLoading ? C.sub : C.sageD, border: `1px solid ${C.line}`, borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: dupLoading ? "default" : "pointer" }}>
+                        <Search size={14} /> {dupLoading ? "Checking for duplicates…" : "Find duplicates"}
+                      </button>
+                    ) : (
+                      <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 14px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: dupGroups.length ? 10 : 0 }}>
+                          <strong style={{ fontSize: 14 }}>{dupGroups.length ? `Possible duplicates (${dupGroups.length})` : "No duplicates found 👍"}</strong>
+                          <button onClick={() => { setDupGroups(null); setDupError(""); }} style={{ background: "none", border: "none", color: C.sub, cursor: "pointer", display: "flex", padding: 4 }} title="Close"><X size={16} /></button>
+                        </div>
+                        {dupError && <div style={{ color: "#B4442E", fontSize: 12, marginBottom: 8 }}>{dupError}</div>}
+                        {dupGroups.length > 0 && <div style={{ fontSize: 12, color: C.sub, marginBottom: 10 }}>Pick the name to keep. Combining adds the amounts together.</div>}
+                        <div style={{ display: "grid", gap: 8 }}>
+                          {dupGroups.map((g, gi) => (
+                            <div key={g.items.join("|")} style={{ background: C.bg, border: `1px solid ${C.line}`, borderRadius: 9, padding: "9px 11px" }}>
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                                {[...new Set(g.items)].map((name) => {
+                                  const rows = inventory.filter((inv) => norm(inv.item) === norm(name));
+                                  const amt = rows.map((r) => `${fmtQty(parseFloat(r.qty) || 0)}${r.unit ? " " + r.unit : ""}`).join(" + ");
+                                  const on = norm(g.keep) === norm(name);
+                                  return (
+                                    <button key={name} onClick={() => setDupKeep(gi, name)} title="Keep this name" style={{ padding: "5px 10px", borderRadius: 999, fontSize: 13, cursor: "pointer", border: `1px solid ${on ? C.sage : C.line}`, background: on ? C.sage : C.cream, color: on ? "#fff" : C.ink, fontWeight: on ? 600 : 400 }}>
+                                      {on && <Check size={12} style={{ marginRight: 4, verticalAlign: "-1px" }} />}{name}{amt ? <span style={{ opacity: .75, fontWeight: 400 }}> · {amt}</span> : null}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div style={{ display: "flex", gap: 6 }}>
+                                <button onClick={() => combineDupGroup(gi)} style={{ padding: "5px 12px", background: C.sage, color: "#fff", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Combine</button>
+                                <button onClick={() => dismissDupGroup(gi)} style={{ padding: "5px 12px", background: "transparent", color: C.sub, border: `1px solid ${C.line}`, borderRadius: 8, fontSize: 13, cursor: "pointer" }}>Not the same</button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {mergeFrom !== null && (
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "#FBF1DC", border: `1px solid ${C.clay}`, borderRadius: 10, padding: "10px 14px", marginBottom: 10, fontFamily: uiFont, fontSize: 14 }}>
                     <span>Merging <strong>{inventory[mergeFrom]?.item}</strong> — tap the item to combine it into.</span>

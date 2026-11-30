@@ -26,6 +26,9 @@
 [functions."plan-week"]
   timeout = 26
 
+[functions."pantry-duplicates"]
+  timeout = 26
+
 [[redirects]]
   from = "/*"
   to = "/index.html"
