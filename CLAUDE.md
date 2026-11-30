@@ -22,8 +22,11 @@ Netlify auto-deploys from `main`.
 - **Recipe pictures** are illustrated tiles, not photos (stock photos rarely matched home recipes): `recipeArt(r)`
   picks an icon + colors from `ART` by dish words in the name (`ART_RULES`, dish type beats protein), then the
   main protein in the ingredients, then the meal type. `recipePhoto(r, {h, w, radius})` renders the tile.
-- `src/MealPlanner.jsx`: almost the whole app (~2,900 lines, one component holding all state and UI). `src/supabase.js`: the
-  Supabase client and household code. `src/staples.js`: the common pantry items used for autocomplete.
+- `src/MealPlanner.jsx`: the main component (state and screens). Helpers live in their own files:
+  `src/lib/units.js` (unit conversion, formatting, `nameKey` loose name matching), `src/lib/art.js` (dish
+  illustrations), `src/lib/constants.js` (days, meals, aisles), `src/lib/seedRecipes.js`, `src/lib/images.js`
+  (shrink photos before upload), `src/theme.js` (colors `C`, fonts, small style helpers), `src/components/`.
+  `src/supabase.js`: the Supabase client and household code. `src/staples.js`: common pantry items for autocomplete.
 - `src/CookMode.jsx`: full-screen step-by-step view (keeps the screen awake, timer buttons for times found in steps,
   beep/vibrate). Used by the recipe popup's Cook mode button and by the saved prep plan.
 - `netlify/functions/*.js`: serverless functions that call the Anthropic API (`ANTHROPIC_API_KEY` env var, model

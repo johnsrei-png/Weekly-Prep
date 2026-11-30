@@ -1,230 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus, ClipboardList, ChefHat, Clock, ChevronRight, UtensilsCrossed, ShoppingBag, Store, EggFried, Salad, Soup, Fish, Drumstick, Beef, Sandwich, Pizza, Cookie, Croissant, CupSoda, Apple, Carrot, CookingPot, Wheat, Coffee } from "lucide-react";
+import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus, ClipboardList, ChefHat, Clock, ChevronRight, UtensilsCrossed, ShoppingBag, Store } from "lucide-react";
 import CookMode from "./CookMode.jsx";
+import Empty from "./components/Empty.jsx";
+import { SEED_RECIPES } from "./lib/seedRecipes.js";
+import { DAYS, MEALS, CAT_ORDER, CAT_LABEL, DIETS } from "./lib/constants.js";
+import { toBase, norm, nameKey, addIntoPantryRow, unitsCompatible, splitSnack, fmtQty, fmtGrocery, fmtNeed } from "./lib/units.js";
+import { recipeArt } from "./lib/art.js";
+import { fileToCompressedBase64 } from "./lib/images.js";
+import { C, uiFont, displayFont, stepBtn, inp, prefLabel } from "./theme.js";
 import { supabase, getHousehold, setHousehold, clearHousehold, normalizeCode, suggestCode, isWeakCode, loadHousehold, saveHousehold, moveHousehold } from "./supabase.js";
 import { STAPLES, STAPLE_INDEX } from "./staples.js";
-
-// ---- Seed recipe bank (used offline / as fallback) ------------------------
-const SEED_RECIPES = [
-  { id: "r1", name: "Sheet-Pan Lemon Chicken", tags: ["dinner", "quick"], time: 40, servings: 4,
-    ingredients: [
-      { item: "chicken thighs", qty: 2, unit: "lb", cat: "meat" },
-      { item: "lemon", qty: 2, unit: "", cat: "produce" },
-      { item: "baby potatoes", qty: 1.5, unit: "lb", cat: "produce" },
-      { item: "green beans", qty: 1, unit: "lb", cat: "produce" },
-      { item: "olive oil", qty: 3, unit: "tbsp", cat: "pantry" },
-      { item: "garlic", qty: 4, unit: "clove", cat: "produce" },
-    ], steps: ["Toss everything with oil, garlic, lemon.", "Roast at 425°F for 35 min."] },
-  { id: "r2", name: "Black Bean Tacos", tags: ["dinner", "vegetarian", "quick"], time: 25, servings: 4,
-    ingredients: [
-      { item: "black beans", qty: 2, unit: "can", cat: "pantry" },
-      { item: "corn tortillas", qty: 12, unit: "", cat: "bakery" },
-      { item: "avocado", qty: 2, unit: "", cat: "produce" },
-      { item: "red onion", qty: 1, unit: "", cat: "produce" },
-      { item: "cilantro", qty: 1, unit: "bunch", cat: "produce" },
-      { item: "lime", qty: 2, unit: "", cat: "produce" },
-      { item: "cheddar cheese", qty: 1, unit: "cup", cat: "dairy" },
-    ], steps: ["Warm beans with spices.", "Fill tortillas, top with everything."] },
-  { id: "r3", name: "Teriyaki Salmon Bowl", tags: ["dinner", "healthy"], time: 35, servings: 4,
-    ingredients: [
-      { item: "salmon fillet", qty: 1.5, unit: "lb", cat: "meat" },
-      { item: "jasmine rice", qty: 2, unit: "cup", cat: "pantry" },
-      { item: "broccoli", qty: 1, unit: "head", cat: "produce" },
-      { item: "soy sauce", qty: 0.25, unit: "cup", cat: "pantry" },
-      { item: "honey", qty: 3, unit: "tbsp", cat: "pantry" },
-    ], steps: ["Glaze salmon, bake 15 min.", "Serve over rice with broccoli."] },
-  { id: "r4", name: "Veggie Stir-Fry", tags: ["dinner", "vegetarian", "quick"], time: 20, servings: 4,
-    ingredients: [
-      { item: "tofu", qty: 14, unit: "oz", cat: "produce" },
-      { item: "bell pepper", qty: 2, unit: "", cat: "produce" },
-      { item: "snap peas", qty: 2, unit: "cup", cat: "produce" },
-      { item: "carrots", qty: 3, unit: "", cat: "produce" },
-      { item: "soy sauce", qty: 3, unit: "tbsp", cat: "pantry" },
-      { item: "jasmine rice", qty: 2, unit: "cup", cat: "pantry" },
-    ], steps: ["Sear tofu, add veg.", "Sauce and serve over rice."] },
-  { id: "r5", name: "Greek Chicken Bowls", tags: ["dinner", "healthy"], time: 35, servings: 4,
-    ingredients: [
-      { item: "chicken breast", qty: 1.5, unit: "lb", cat: "meat" },
-      { item: "cucumber", qty: 1, unit: "", cat: "produce" },
-      { item: "cherry tomatoes", qty: 1, unit: "pint", cat: "produce" },
-      { item: "feta cheese", qty: 1, unit: "cup", cat: "dairy" },
-      { item: "quinoa", qty: 1.5, unit: "cup", cat: "pantry" },
-      { item: "olive oil", qty: 3, unit: "tbsp", cat: "pantry" },
-    ], steps: ["Grill chicken.", "Build bowls over quinoa."] },
-];
-
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const MEALS = [{ id: "breakfast", label: "Breakfast" }, { id: "lunch", label: "Lunch" }, { id: "dinner", label: "Dinner" }];
-const CAT_ORDER = ["produce", "meat", "dairy", "bakery", "pantry", "snacks"];
-const CAT_LABEL = { produce: "Produce", meat: "Meat & Seafood", dairy: "Dairy & Eggs", bakery: "Bakery", pantry: "Pantry & Dry Goods", snacks: "Snacks" };
-const DIETS = [
-  { id: "anything", label: "Anything" },
-  { id: "vegetarian", label: "Vegetarian" },
-  { id: "quick", label: "Quick (≤30m)" },
-  { id: "healthy", label: "Healthy" },
-];
-
-// unit conversion to a common base for pantry math (weight->oz, volume->tbsp)
-const WEIGHT = { oz: 1, lb: 16, g: 0.035274, kg: 35.274 };
-const VOLUME = { tsp: 1 / 3, tbsp: 1, cup: 16, "fl oz": 2, ml: 0.0676, l: 67.6 };
-function toBase(qty, unit) {
-  const u = (unit || "").toLowerCase();
-  if (WEIGHT[u]) return { val: qty * WEIGHT[u], base: "weight" };
-  if (VOLUME[u]) return { val: qty * VOLUME[u], base: "volume" };
-  return { val: qty, base: "count" };
-}
-function norm(s) { return (s || "").trim().toLowerCase(); }
-
-// ---- Recipe art: a colored tile with an illustration for the kind of dish ----
-// Picked from the recipe name first (dish words beat proteins: "chicken salad" is a salad),
-// then the main protein in the ingredients, then the meal type. Always accurate, no photos needed.
-const ART = {
-  egg:      { icon: EggFried,  bg: ["#FFF3C4", "#FFE08A"], fg: "#9A6400" },
-  oats:     { icon: Wheat,     bg: ["#F6EBDC", "#EBD6B8"], fg: "#8A5A2B" },
-  bakery:   { icon: Croissant, bg: ["#FBE9D7", "#F3D2AE"], fg: "#99551F" },
-  salad:    { icon: Salad,     bg: ["#E3F4DF", "#C6E8BE"], fg: "#2F6B2A" },
-  soup:     { icon: Soup,      bg: ["#FFE6D5", "#FFCBA8"], fg: "#A4441A" },
-  wrap:     { icon: Sandwich,  bg: ["#FFEBD0", "#FFD39E"], fg: "#9A5410" },
-  pizza:    { icon: Pizza,     bg: ["#FFE1D9", "#FFC1B0"], fg: "#A83A22" },
-  pasta:    { icon: CookingPot,bg: ["#FCEFD6", "#F5DBA6"], fg: "#8E5D10" },
-  fish:     { icon: Fish,      bg: ["#DDEEFB", "#BBDCF5"], fg: "#1D5F8F" },
-  poultry:  { icon: Drumstick, bg: ["#FCE8D2", "#F6CFA3"], fg: "#94531A" },
-  meat:     { icon: Beef,      bg: ["#FADDDB", "#F2BBB6"], fg: "#952B24" },
-  drink:    { icon: CupSoda,   bg: ["#F1E4FA", "#E0C7F3"], fg: "#6B2E94" },
-  coffee:   { icon: Coffee,    bg: ["#EFE3D8", "#DEC6B0"], fg: "#6B4226" },
-  sweet:    { icon: Cookie,    bg: ["#FBE3EE", "#F5C4DA"], fg: "#9B2C5E" },
-  fruit:    { icon: Apple,     bg: ["#FDE2E2", "#F9C2C2"], fg: "#A12A2A" },
-  veg:      { icon: Carrot,    bg: ["#FFE9D6", "#FFD0A8"], fg: "#A8501A" },
-  dish:     { icon: Utensils,  bg: ["#E5F2EB", "#C9E5D5"], fg: "#00693E" },
-};
-const ART_RULES = [
-  ["egg",    /\b(eggs?|omelet+e?s?|frittatas?|quiches?|scramble|shakshuka|egg bites)\b/],
-  ["drink",  /\b(smoothies?|shakes?|juice|lemonade|latte)\b/],
-  ["coffee", /\b(coffee|cold brew|espresso)\b/],
-  ["oats",   /\b(oats?|oatmeal|porridge|granola|chia|cereal|yogurt|parfait)\b/],
-  ["bakery", /\b(pancakes?|waffles?|french toast|toast|muffins?|biscuits?|scones?|bagels?|bread|croissants?)\b/],
-  ["sweet",  /\b(cookies?|brownies?|cakes?|cupcakes?|bars?|energy balls?|desserts?|pudding|cobbler|fudge|apple pie|pumpkin pie)\b/],
-  ["salad",  /\b(salads?|slaw|poke)\b/],
-  ["soup",   /\b(soups?|chili|stew|chowder|curry|bisque|ramen|pho|gumbo)\b/],
-  ["pizza",  /\b(pizzas?|flatbreads?|calzones?)\b/],
-  ["wrap",   /\b(tacos?|burritos?|quesadillas?|fajitas?|enchiladas?|wraps?|sandwich(es)?|burgers?|sliders?|pitas?|subs?|melts?|gyros?)\b/],
-  ["pasta",  /\b(pasta|spaghetti|penne|lasagna|mac|noodles?|lo mein|alfredo|ziti|gnocchi|risotto|casserole)\b/],
-  ["fish",   /\b(fish|salmon|tuna|cod|tilapia|shrimp|prawns?|halibut|seafood|crab|scallops?|mahi)\b/],
-  ["poultry",/\b(chicken|turkey|wings?|drumsticks?)\b/],
-  ["meat",   /\b(beef|steak|pork|sausage|meatballs?|bacon|ham|lamb|brisket|ribs?|meatloaf|chorizo)\b/],
-  ["fruit",  /\b(fruit|apples?|berries|berry|bananas?|peach(es)?|mango)\b/],
-  ["veg",    /\b(veggies?|vegetables?|roasted|stir.?fry|cauliflower|broccoli|zucchini|squash|sweet potato(es)?|tofu)\b/],
-];
-function recipeArt(r, mealOf) {
-  const name = String(r?.name || "").toLowerCase();
-  for (const [key, re] of ART_RULES) if (re.test(name)) return ART[key];
-  const ingr = (r?.ingredients || []).map((i) => String(i.item || "").toLowerCase()).join(" | ");
-  for (const key of ["fish", "poultry", "meat", "egg"]) {
-    const rule = ART_RULES.find(([k]) => k === key);
-    if (rule && rule[1].test(ingr)) return ART[key];
-  }
-  const meal = mealOf ? mealOf(r) : "dinner";
-  return meal === "breakfast" ? ART.bakery : meal === "lunch" ? ART.salad : (r?.tags || []).includes("snack") ? ART.fruit : ART.dish;
-}
-
-// Looser key for spotting the same pantry item under a slightly different name:
-// ignores case, punctuation, word order, simple plurals and filler words.
-const NAME_FILLER = new Set(["organic", "fresh", "large", "small", "medium", "whole", "the", "of", "a", "an"]);
-function nameKey(s) {
-  return norm(s)
-    .replace(/[^a-z0-9 ]+/g, " ")
-    .split(/\s+/)
-    .filter((w) => w && !NAME_FILLER.has(w))
-    .map((w) => (w.length > 3 && w.endsWith("ies") ? w.slice(0, -3) + "y"
-      : w.length > 4 && /(ches|shes|oes)$/.test(w) ? w.slice(0, -2)
-      : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
-    .sort()
-    .join(" ");
-}
-// Add qty/unit into an existing pantry row, converting when both are weight or both volume.
-function addIntoPantryRow(row, qty, unit) {
-  const a = toBase(parseFloat(row.qty) || 0, row.unit);
-  const b = toBase(parseFloat(qty) || 0, unit);
-  let total;
-  if (a.base === b.base && a.base !== "count") total = (a.val + b.val) / (toBase(1, row.unit).val || 1);
-  else total = (parseFloat(row.qty) || 0) + (parseFloat(qty) || 0);
-  return { ...row, qty: String(Math.round(total * 100) / 100) };
-}
-// Can these two units be added together sensibly?
-function unitsCompatible(u1, u2) {
-  const a = toBase(1, u1).base, b = toBase(1, u2).base;
-  if (a !== b) return false;
-  return a !== "count" || (u1 || "") === (u2 || "");
-}
-// Split a freeform snack ("apple + peanut butter", "carrots and hummus") into items.
-function splitSnack(text) {
-  return (text || "")
-    .split(/\s*(?:\+|,|\band\b|\bwith\b|&)\s*/i)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-function fmtQty(q) {
-  const n = Math.round(q * 100) / 100;
-  return Number.isInteger(n) ? n : n.toFixed(2).replace(/\.?0+$/, "");
-}
-
-// Display a grocery quantity. Weight units (g/kg/oz/lb) are converted to oz,
-// then shown as lb once they're 16 oz or more (easier to read). Everything else
-// — counts, cups, tbsp, bunches, cans — is left in its original unit.
-function fmtGrocery(qty, unit) {
-  const u = (unit || "").toLowerCase();
-  if (WEIGHT[u]) {
-    const oz = qty * WEIGHT[u];               // WEIGHT is oz-based
-    if (oz >= 16) {
-      const lb = oz / 16;
-      return `${fmtQty(lb)} lb`;
-    }
-    return `${fmtQty(oz)} oz`;
-  }
-  // non-weight: keep as-is
-  return `${fmtQty(qty)}${unit ? " " + unit : ""}`;
-}
-
-// Quantity text for a grocery line, including combined parts ("1 bunch + 3").
-function fmtNeed(n) {
-  if (n.parts && n.parts.length > 1) return n.parts.map((p) => fmtGrocery(p.qty, p.unit)).join(" + ");
-  return fmtGrocery(n.needQty, n.unit);
-}
-
-// Read an image file, downscale it (max ~1600px long edge) and re-encode as
-// JPEG so uploads stay small and reliable. Returns { base64, mediaType }.
-// Falls back to the raw file if anything goes wrong.
-function fileToCompressedBase64(file, maxDim = 1600, quality = 0.8) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            if (width >= height) { height = Math.round(height * (maxDim / width)); width = maxDim; }
-            else { width = Math.round(width * (maxDim / height)); height = maxDim; }
-          }
-          const canvas = document.createElement("canvas");
-          canvas.width = width; canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL("image/jpeg", quality);
-          resolve({ base64: dataUrl.split(",")[1], mediaType: "image/jpeg" });
-        } catch (e) {
-          // fall back to raw
-          const raw = String(reader.result);
-          resolve({ base64: raw.split(",")[1], mediaType: file.type || "image/jpeg" });
-        }
-      };
-      img.onerror = () => reject(new Error("Could not load image"));
-      img.src = String(reader.result);
-    };
-    reader.onerror = () => reject(new Error("Could not read file"));
-    reader.readAsDataURL(file);
-  });
-}
 
 export default function MealPlanner() {
   const [tab, setTab] = useState("plan");
@@ -1751,22 +1536,6 @@ export default function MealPlanner() {
     }
   }
 
-  // Design tokens. "sage" is the accent green (name kept from the old palette);
-  // "clay" used to be orange and now maps to the same green for primary buttons.
-  const C = {
-    bg: "#F3F2F4", ink: "#18141F", sub: "#6E6A78", line: "#E6E4EA",
-    sage: "#00693E", sageD: "#00532F", clay: "#00693E", cream: "#FFFFFF", chip: "#F0EFF2", amber: "#B45309",
-    tint: "#E5F2EB", warnBg: "#FFF4DB", warn: "#9A5B00", danger: "#B42318",
-    cta: "#FFC84E", ctaD: "#F5B82E", ctaInk: "#18141F",   // yellow pill buttons with dark text
-  };
-  // Colored tags per meal type.
-  const MEAL_TAG = {
-    breakfast: { bg: "#FEF3C7", fg: "#92400E" },
-    lunch: { bg: "#E0F2FE", fg: "#075985" },
-    dinner: { bg: "#DCFCE7", fg: "#166534" },
-    snacks: { bg: "#F3E8FF", fg: "#6B21A8" },
-  };
-
   // Desktop: underline tabs in the header. Phone: fixed bottom tab bar.
   const tabBtn = (id, label, Icon, badge) => {
     const active = tab === id;
@@ -1804,8 +1573,7 @@ export default function MealPlanner() {
     ["inventory", "Pantry", "Pantry", Package, 0],
   ];
 
-  const uiFont = "Figtree, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  const displayFont = "'DM Serif Display', Georgia, serif";
+
 
   // Household setup screen (only when Supabase is on and no code joined yet)
   if (supabase && !household) {
@@ -3347,24 +3115,6 @@ export default function MealPlanner() {
           </div>
         );
       })()}
-    </div>
-  );
-}
-function stepBtn(C) {
-  return { width: 26, height: 26, borderRadius: 7, border: `1px solid ${C.line}`, background: C.cream, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.ink };
-}
-function inp(C, flex) {
-  return { flex, padding: "12px 16px", borderRadius: 999, border: `1px solid ${C.line}`, fontSize: 15, background: C.cream, color: C.ink, minWidth: 0 };
-}
-function prefLabel(C) {
-  return { display: "block", fontSize: 12, fontWeight: 700, color: C.sageD, marginBottom: 6 };
-}
-function Empty({ C, icon: Icon, title, sub }) {
-  return (
-    <div style={{ textAlign: "center", padding: "56px 20px", color: C.sub, fontFamily: "system-ui" }}>
-      <Icon size={40} style={{ opacity: .4 }} />
-      <p style={{ fontSize: 16, marginBottom: 4 }}>{title}</p>
-      <p style={{ fontSize: 14, marginTop: 0 }}>{sub}</p>
     </div>
   );
 }
