@@ -6,6 +6,28 @@
 -- can only read or change wf_households they're a member of; everything else goes
 -- through the wf_* functions below, which check membership themselves.
 
+-- 0. Earlier setup this relies on (safe if supabase-security.sql was already run) -----
+-- Per-household daily AI request counter.
+create table if not exists ai_usage (
+  code  text not null,
+  day   date not null default current_date,
+  calls int  not null default 0,
+  primary key (code, day)
+);
+alter table ai_usage enable row level security;
+revoke all on table ai_usage from anon, authenticated;
+
+-- Close the old household-code table to the public key (kitchens are brought over from
+-- it by wf_claim_code below, which doesn't need public access).
+do $$
+begin
+  if to_regclass('public.meal_planner') is not null then
+    execute 'drop policy if exists "anon can manage own device row" on meal_planner';
+    execute 'alter table meal_planner enable row level security';
+    execute 'revoke all on table meal_planner from anon, authenticated';
+  end if;
+end $$;
+
 -- 1. Tables ------------------------------------------------------------------------
 create table if not exists wf_households (
   id          uuid primary key default gen_random_uuid(),
