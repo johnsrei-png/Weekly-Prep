@@ -39,9 +39,12 @@ Netlify auto-deploys from `main`.
 - Saving only happens when `loadedFor.current === household`, so switching codes can't overwrite another kitchen.
 - **When adding a saved field**, update all three places: `applyState`, the persist `useEffect` (state object
   and dependency list), and `forceUpdate`.
-- Plans: `weeks.this` / `weeks.next`, shaped `plan[day][breakfast|lunch|dinner] = { recipeId, servings, cooked? }`,
+- Plans: `weeks.this` / `weeks.next`, shaped `plan[day][breakfast|lunch|dinner] = { recipeId, servings, cooked?, used? }`,
   plus `plan[day].snacks`. Batch-cooking model: the grocery list counts each recipe once per week, skips cooked meals,
   subtracts the pantry with unit conversion, and groups items by aisle.
+- **Mark cooked** (`cookMeal`) takes one batch out of the pantry (matching names via `findPantryRow`: exact, then
+  `nameKey`, then grocery merges), marks every slot of that recipe, and stores `used` (what was removed, in the pantry
+  row's unit) on each slot. Unmarking (`uncookRecipe`) puts `used` back.
 - Pantry rows: `{ item, qty, unit, lowAt }` (qty is stored as a string). Unit helpers: `toBase`, `addIntoPantryRow`,
   `unitsCompatible`, `nameKey` (loose name match: plurals, word order, filler words).
 - Also saved: recipes, ratings (1–5★), recipe categories, archives, extras, `groceryMerges`, `notDupes`,

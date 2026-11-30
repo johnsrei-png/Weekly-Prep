@@ -252,7 +252,7 @@ export default function MealPlanner() {
   const [editDraft, setEditDraft] = useState(null);   // editable copy of the recipe in the modal
   // Cooked state lives on each plan entry ({recipeId, servings, cooked}) so it
   // saves with the week and survives reloads / other plan edits.
-  const [leftoverAsk, setLeftoverAsk] = useState(null); // {name} after tapping Cooked: offer to log leftovers
+  const [leftoverAsk, setLeftoverAsk] = useState(null); // after tapping Cooked: {name, used, outOf, missing, restored?}
   // ---- "Plan my week" ----
   const [planOpen, setPlanOpen] = useState(false);
   const [planOpts, setPlanOpts] = useState({
@@ -1291,7 +1291,7 @@ export default function MealPlanner() {
     const fresh = {};
     Object.entries(a.plan || {}).forEach(([day, dp]) => {
       const ndp = { ...dp };
-      MEALS.forEach((m) => { if (ndp[m.id]) { ndp[m.id] = { ...ndp[m.id] }; delete ndp[m.id].cooked; } });
+      MEALS.forEach((m) => { if (ndp[m.id]) { ndp[m.id] = { ...ndp[m.id] }; delete ndp[m.id].cooked; delete ndp[m.id].used; } });
       fresh[day] = ndp;
     });
     setPlan(fresh);
@@ -1426,7 +1426,8 @@ export default function MealPlanner() {
   }
 
   // Set/clear the cooked flag on every slot in this week that uses the recipe.
-  function setRecipeCooked(recipeId, cooked) {
+  // `used` records exactly what was taken out of the pantry, so unmarking can put it back.
+  function setRecipeCooked(recipeId, cooked, used) {
     setPlan((prev) => {
       const next = { ...prev };
       DAYS.forEach((day) => {
@@ -1437,7 +1438,8 @@ export default function MealPlanner() {
         MEALS.forEach((m) => {
           if (dp[m.id]?.recipeId === recipeId) {
             const e = { ...dp[m.id] };
-            if (cooked) e.cooked = true; else delete e.cooked;
+            if (cooked) { e.cooked = true; if (used) e.used = used; }
+            else { delete e.cooked; delete e.used; }
             ndp[m.id] = e; changed = true;
           }
         });
@@ -1447,38 +1449,72 @@ export default function MealPlanner() {
     });
   }
 
+  // Find the pantry row for an ingredient: exact name first, then a loose match
+  // ("chicken breasts" = "chicken breast", "organic spinach" = "spinach").
+  function findPantryRow(list, name) {
+    let i = list.findIndex((inv) => norm(inv.item) === norm(name));
+    if (i < 0) {
+      const k = nameKey(name);
+      if (k) i = list.findIndex((inv) => nameKey(inv.item) === k);
+    }
+    return i;
+  }
+
   function cookMeal(recipe, slotKey) {
     if (!recipe) return;
     const [sDay, sMeal] = slotKey.split("|");
     if (plan[sDay]?.[sMeal]?.cooked) return;   // already cooked — don't deplete twice
     // one batch, scaled to the current default servings (matches the grocery model)
     const scale = defaultServings / (recipe.servings || 1);
-    setInventory((prev) => {
-      const next = prev.map((inv) => ({ ...inv }));
-      recipe.ingredients.forEach((ing) => {
-        const idx = next.findIndex((inv) => norm(inv.item) === norm(ing.item));
-        if (idx < 0) return;                // don't have it tracked; skip
-        const have = next[idx];
-        const needBase = toBase(ing.qty * scale, ing.unit);
-        const haveBase = toBase(parseFloat(have.qty) || 0, have.unit);
-        if (needBase.base === haveBase.base && needBase.base !== "count") {
-          const haveUnitFactor = toBase(1, have.unit).val || 1;
-          const remaining = Math.max(0, haveBase.val - needBase.val) / haveUnitFactor;
-          next[idx].qty = String(Math.round(remaining * 100) / 100);
-        } else {
-          const remaining = Math.max(0, (parseFloat(have.qty) || 0) - ing.qty * scale);
-          next[idx].qty = String(Math.round(remaining * 100) / 100);
-        }
-      });
-      return next;
+    const next = inventory.map((inv) => ({ ...inv }));
+    const used = [];      // [{item, qty, unit}] in the pantry row's own unit
+    const outOf = [];     // in the pantry but already at 0
+    const missing = [];   // not tracked in the pantry at all
+    (recipe.ingredients || []).forEach((ing) => {
+      let idx = findPantryRow(next, ing.item);
+      const merged = groceryMerges[norm(ing.item)]?.item;   // grocery-list merge, e.g. scallions -> green onions
+      if (idx < 0 && merged) idx = findPantryRow(next, merged);
+      if (idx < 0) { missing.push(ing.item); return; }
+      const row = next[idx];
+      const have = parseFloat(row.qty) || 0;
+      if (have <= 0) { outOf.push(row.item); return; }
+      const need = (parseFloat(ing.qty) || 0) * scale;
+      const nb = toBase(need, ing.unit), hb = toBase(have, row.unit);
+      let take = nb.base === hb.base && nb.base !== "count" ? nb.val / (toBase(1, row.unit).val || 1) : need;
+      take = Math.round(Math.min(have, take) * 100) / 100;
+      if (take <= 0) return;
+      next[idx] = { ...row, qty: String(Math.round((have - take) * 100) / 100) };
+      const u = used.find((x) => norm(x.item) === norm(row.item));
+      if (u) u.qty = Math.round((u.qty + take) * 100) / 100;
+      else used.push({ item: row.item, qty: take, unit: row.unit || "" });
     });
+    setInventory(next);
     // mark EVERY slot using this recipe as cooked (batch cooked once, eaten across days)
-    setRecipeCooked(recipe.id, true);
-    setLeftoverAsk({ name: recipe.name });
+    setRecipeCooked(recipe.id, true, used);
+    setLeftoverAsk({ name: recipe.name, used, outOf, missing });
   }
-  // Undo the "cooked" mark for this recipe across all its slots (does NOT restore pantry).
+
+  // Unmark a recipe as cooked and put back exactly what cooking it took out of the pantry.
   function uncookRecipe(recipeId) {
+    let used = null;
+    DAYS.forEach((day) => MEALS.forEach((m) => {
+      const e = plan[day]?.[m.id];
+      if (!used && e?.recipeId === recipeId && e.cooked && Array.isArray(e.used)) used = e.used;
+    }));
+    if (used?.length) {
+      setInventory((prev) => {
+        const next = [...prev];
+        used.forEach((u) => {
+          const i = next.findIndex((inv) => norm(inv.item) === norm(u.item));
+          if (i >= 0) next[i] = addIntoPantryRow(next[i], u.qty, u.unit);
+          else next.push({ item: u.item, qty: String(u.qty), unit: u.unit || "", lowAt: "" });   // row was deleted since
+        });
+        return next;
+      });
+    }
     setRecipeCooked(recipeId, false);
+    const r = recipes.find((x) => x.id === recipeId);
+    setLeftoverAsk({ name: r?.name || "this meal", restored: used || [] });
   }
 
   // Log leftover servings into the pantry so the assistant and planner know about them.
@@ -1495,6 +1531,13 @@ export default function MealPlanner() {
     });
     setLeftoverAsk(null);
   }
+
+  // The "unmarked, put back ..." note closes itself; the "cooked" note waits for a leftovers answer.
+  useEffect(() => {
+    if (!leftoverAsk?.restored) return;
+    const t = setTimeout(() => setLeftoverAsk((cur) => (cur === leftoverAsk ? null : cur)), 6000);
+    return () => clearTimeout(t);
+  }, [leftoverAsk]);
 
   // Recipes currently used in the week that aren't yet saved (for quick "save from week")
   const weekRecipesUnsaved = useMemo(() => {
@@ -2242,16 +2285,6 @@ export default function MealPlanner() {
             <p style={{ fontFamily: uiFont, fontSize: 13, color: C.sub, margin: "0 0 12px" }}>
               Ask the assistant above for meals and add them to any day. To move a meal, drag it (on a computer) or tap its handle then tap another slot (on any device).
             </p>
-            {leftoverAsk && (
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", background: "#F6F8F3", border: `1px solid ${C.sage}`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontFamily: uiFont, fontSize: 14 }}>
-                <span style={{ flex: "1 1 200px" }}>Pantry updated for <strong>{leftoverAsk.name}</strong>. Any leftovers?</span>
-                {[1, 2, 3, 4].map((n) => (
-                  <button key={n} onClick={() => logLeftovers(leftoverAsk.name, n)} style={{ padding: "5px 10px", borderRadius: 8, border: `1px solid ${C.sage}`, background: C.cream, color: C.sageD, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>{n}{n === 4 ? "+" : ""}</button>
-                ))}
-                <span style={{ fontSize: 12, color: C.sub }}>servings</span>
-                <button onClick={() => setLeftoverAsk(null)} style={{ padding: "5px 10px", borderRadius: 8, border: "none", background: "transparent", color: C.sub, fontSize: 13, cursor: "pointer" }}>None</button>
-              </div>
-            )}
             {moving && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "#FBF1DC", border: `1px solid ${C.clay}`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontFamily: uiFont, fontSize: 14 }}>
                 <span>Moving a meal — tap where you want it.</span>
@@ -2323,10 +2356,10 @@ export default function MealPlanner() {
                                   return (
                                     <button
                                       onClick={(e) => { e.stopPropagation(); cooked ? uncookRecipe(r.id) : cookMeal(r, slotKey); }}
-                                      title={cooked ? "Cooked — tap to unmark (won't restore pantry)" : "Cooked it — subtract one batch from pantry (marks all days with this meal)"}
+                                      title={cooked ? "Cooked — tap to unmark and put the ingredients back in the pantry" : "Mark cooked — takes one batch out of the pantry (marks every day with this meal)"}
                                       style={{ ...stepBtn(C), width: "auto", padding: "0 8px", gap: 4, fontSize: 12, fontWeight: 600, color: cooked ? "#fff" : C.sageD, background: cooked ? C.sage : C.cream, borderColor: cooked ? C.sage : C.line }}
                                     >
-                                      {cooked ? <><Check size={13} /> Cooked</> : <><Utensils size={13} /> Cooked</>}
+                                      {cooked ? <><Check size={13} /> Cooked</> : <><Utensils size={13} /> Mark cooked</>}
                                     </button>
                                   );
                                 })()}
@@ -3001,6 +3034,44 @@ export default function MealPlanner() {
             )}
           </div>
         </div>
+        );
+      })()}
+      {/* After Cooked / unmark: what changed in the pantry (fixed to the bottom so it's seen from any day) */}
+      {leftoverAsk && (() => {
+        const n = leftoverAsk;
+        const fmtList = (xs) => xs.map((u) => `${fmtQty(u.qty)}${u.unit ? " " + u.unit : ""} ${u.item}`).join(", ");
+        const pill = { padding: "6px 11px", borderRadius: 8, border: `1px solid ${C.sage}`, background: C.cream, color: C.sageD, fontSize: 13, fontWeight: 600, cursor: "pointer" };
+        return (
+          <div role="status" style={{ position: "fixed", left: 12, right: 12, bottom: "calc(12px + env(safe-area-inset-bottom))", zIndex: 55, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+            <div style={{ pointerEvents: "auto", width: "100%", maxWidth: 560, background: "#F6F8F3", border: `1px solid ${C.sage}`, borderRadius: 14, padding: "12px 14px", boxShadow: "0 10px 30px rgba(43,38,32,.18)", fontFamily: uiFont, fontSize: 14, lineHeight: 1.45, color: C.ink }}>
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  {n.restored ? (
+                    <>
+                      <div><strong>{n.name}</strong> unmarked.</div>
+                      <div style={{ fontSize: 13, color: C.sub }}>{n.restored.length ? `Put back: ${fmtList(n.restored)}` : "Nothing to put back (it was marked cooked before this was tracked)."}</div>
+                    </>
+                  ) : (
+                    <>
+                      <div><strong>{n.name}</strong> cooked.</div>
+                      <div style={{ fontSize: 13 }}>{n.used.length ? <><span style={{ color: C.sub }}>Took out:</span> {fmtList(n.used)}</> : <span style={{ color: C.sub }}>Nothing taken out — none of its ingredients are in your pantry.</span>}</div>
+                      {n.outOf.length > 0 && <div style={{ fontSize: 13 }}><span style={{ color: C.sub }}>Already out of:</span> {n.outOf.join(", ")}</div>}
+                      {n.missing.length > 0 && n.used.length > 0 && <div style={{ fontSize: 12.5, color: C.sub }}>Not tracked in pantry: {n.missing.join(", ")}</div>}
+                    </>
+                  )}
+                </div>
+                <button onClick={() => setLeftoverAsk(null)} aria-label="Close" style={{ background: "none", border: "none", color: C.sub, cursor: "pointer", display: "flex", padding: 2 }}><X size={17} /></button>
+              </div>
+              {!n.restored && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                  <span style={{ fontSize: 13, marginRight: 2 }}>Leftovers?</span>
+                  {[1, 2, 3, 4].map((k) => <button key={k} onClick={() => logLeftovers(n.name, k)} style={pill}>{k}{k === 4 ? "+" : ""}</button>)}
+                  <span style={{ fontSize: 12, color: C.sub }}>servings</span>
+                  <button onClick={() => setLeftoverAsk(null)} style={{ ...pill, border: "none", background: "transparent", color: C.sub, fontWeight: 400 }}>None</button>
+                </div>
+              )}
+            </div>
+          </div>
         );
       })()}
       {/* Cook mode — full-screen, one step at a time */}
