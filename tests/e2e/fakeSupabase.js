@@ -60,7 +60,7 @@ export async function fakeSupabase(page, { households = {}, members = {}, legacy
     }
 
     // ---- households table ----
-    if (path === "/rest/v1/households") {
+    if (path === "/rest/v1/wf_households") {
       const id = (url.searchParams.get("id") || "").replace("eq.", "");
       const ok = mine().includes(id);
       if (req.method() === "GET") return json(route, ok ? [{ state: db.households[id].state, name: db.households[id].name }] : []);

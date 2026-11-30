@@ -42,16 +42,16 @@ export const removeMember = (householdId, userId) => rpc("wf_remove_member", { p
 export const deleteMyAccount = () => rpc("wf_delete_account");
 
 export async function loadKitchen(householdId) {
-  const { data, error } = await supabase.from("households").select("state, name").eq("id", householdId).maybeSingle();
+  const { data, error } = await supabase.from("wf_households").select("state, name").eq("id", householdId).maybeSingle();
   if (error) throw error;
   return data;   // null if it doesn't exist or you're not a member
 }
 export async function saveKitchen(householdId, state) {
-  const { error } = await supabase.from("households").update({ state, updated_at: new Date().toISOString() }).eq("id", householdId);
+  const { error } = await supabase.from("wf_households").update({ state, updated_at: new Date().toISOString() }).eq("id", householdId);
   if (error) throw error;
 }
 export async function renameHousehold(householdId, name) {
-  const { error } = await supabase.from("households").update({ name: name.trim() || "Our kitchen" }).eq("id", householdId);
+  const { error } = await supabase.from("wf_households").update({ name: name.trim() || "Our kitchen" }).eq("id", householdId);
   if (error) throw error;
 }
 

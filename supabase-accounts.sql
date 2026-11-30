@@ -1,13 +1,13 @@
--- WeeklyForkast accounts: real sign-in, households with members, invites.
+-- WeeklyForkast accounts: real sign-in, wf_households with members, invites.
 -- Run once in Supabase: SQL Editor > New query > paste all > Run. Safe to run more than once.
 -- (Run supabase-setup.sql and supabase-security.sql first if you haven't.)
 --
 -- Households belong to their members. Row Level Security means a signed-in person
--- can only read or change households they're a member of; everything else goes
+-- can only read or change wf_households they're a member of; everything else goes
 -- through the wf_* functions below, which check membership themselves.
 
 -- 1. Tables ------------------------------------------------------------------------
-create table if not exists households (
+create table if not exists wf_households (
   id          uuid primary key default gen_random_uuid(),
   name        text not null default 'Our kitchen',
   state       jsonb not null default '{}',
@@ -17,45 +17,45 @@ create table if not exists households (
   updated_at  timestamptz not null default now()
 );
 
-create table if not exists household_members (
-  household_id uuid not null references households(id) on delete cascade,
+create table if not exists wf_household_members (
+  household_id uuid not null references wf_households(id) on delete cascade,
   user_id      uuid not null references auth.users(id) on delete cascade,
   role         text not null default 'member' check (role in ('owner', 'member')),
   joined_at    timestamptz not null default now(),
   primary key (household_id, user_id)
 );
-create index if not exists household_members_user on household_members(user_id);
+create index if not exists wf_household_members_user on wf_household_members(user_id);
 
-alter table households enable row level security;
-alter table household_members enable row level security;
-revoke all on table households from anon;
-revoke all on table household_members from anon;
-grant select, update on table households to authenticated;
-grant select on table household_members to authenticated;
+alter table wf_households enable row level security;
+alter table wf_household_members enable row level security;
+revoke all on table wf_households from anon;
+revoke all on table wf_household_members from anon;
+grant select, update on table wf_households to authenticated;
+grant select on table wf_household_members to authenticated;
 
 -- 2. Membership check + policies ----------------------------------------------------
 create or replace function wf_is_member(p_household uuid)
 returns boolean
 language sql stable security definer set search_path = public
 as $$
-  select exists (select 1 from household_members where household_id = p_household and user_id = auth.uid());
+  select exists (select 1 from wf_household_members where household_id = p_household and user_id = auth.uid());
 $$;
 
-drop policy if exists "members read their households" on households;
-create policy "members read their households" on households
+drop policy if exists "members read their wf_households" on wf_households;
+create policy "members read their wf_households" on wf_households
   for select to authenticated using (wf_is_member(id));
 
-drop policy if exists "members update their households" on households;
-create policy "members update their households" on households
+drop policy if exists "members update their wf_households" on wf_households;
+create policy "members update their wf_households" on wf_households
   for update to authenticated using (wf_is_member(id)) with check (wf_is_member(id));
 
-drop policy if exists "members see who else is in their households" on household_members;
-create policy "members see who else is in their households" on household_members
+drop policy if exists "members see who else is in their wf_households" on wf_household_members;
+create policy "members see who else is in their wf_households" on wf_household_members
   for select to authenticated using (user_id = auth.uid() or wf_is_member(household_id));
 
 -- Only the state, name and updated_at can be changed directly (not the invite code or owner).
-revoke update on table households from authenticated;
-grant update (state, name, updated_at) on table households to authenticated;
+revoke update on table wf_households from authenticated;
+grant update (state, name, updated_at) on table wf_households to authenticated;
 
 -- 3. Helpers -------------------------------------------------------------------------
 -- Invite codes look like "K7QX-2MPA" (no look-alike characters).
@@ -74,13 +74,13 @@ end;
 $$;
 
 -- 4. Actions -------------------------------------------------------------------------
--- My households (id, name, my role, member count), newest first.
+-- My wf_households (id, name, my role, member count), newest first.
 create or replace function wf_my_households()
 returns table (id uuid, name text, role text, members bigint, updated_at timestamptz)
 language sql stable security definer set search_path = public
 as $$
-  select h.id, h.name, m.role, (select count(*) from household_members x where x.household_id = h.id), h.updated_at
-  from households h join household_members m on m.household_id = h.id and m.user_id = auth.uid()
+  select h.id, h.name, m.role, (select count(*) from wf_household_members x where x.household_id = h.id), h.updated_at
+  from wf_households h join wf_household_members m on m.household_id = h.id and m.user_id = auth.uid()
   order by h.updated_at desc;
 $$;
 
@@ -92,10 +92,10 @@ as $$
 declare hid uuid;
 begin
   if auth.uid() is null then raise exception 'not signed in'; end if;
-  insert into households (name, state, invite_code, created_by)
+  insert into wf_households (name, state, invite_code, created_by)
   values (coalesce(nullif(trim(p_name), ''), 'Our kitchen'), coalesce(p_state, '{}'), wf_new_code(), auth.uid())
   returning id into hid;
-  insert into household_members (household_id, user_id, role) values (hid, auth.uid(), 'owner');
+  insert into wf_household_members (household_id, user_id, role) values (hid, auth.uid(), 'owner');
   return hid;
 end;
 $$;
@@ -127,9 +127,9 @@ as $$
 declare hid uuid;
 begin
   if auth.uid() is null then raise exception 'not signed in'; end if;
-  select id into hid from households where invite_code = upper(trim(p_invite));
+  select id into hid from wf_households where invite_code = upper(trim(p_invite));
   if hid is null then return null; end if;
-  insert into household_members (household_id, user_id, role) values (hid, auth.uid(), 'member')
+  insert into wf_household_members (household_id, user_id, role) values (hid, auth.uid(), 'member')
   on conflict (household_id, user_id) do nothing;
   return hid;
 end;
@@ -142,7 +142,7 @@ language plpgsql stable security definer set search_path = public
 as $$
 begin
   if not wf_is_member(p_household) then return null; end if;
-  return (select invite_code from households where id = p_household);
+  return (select invite_code from wf_households where id = p_household);
 end;
 $$;
 
@@ -156,9 +156,9 @@ begin
   if not wf_is_member(p_household) then raise exception 'not a member'; end if;
   loop
     c := wf_new_code();
-    exit when not exists (select 1 from households where invite_code = c);
+    exit when not exists (select 1 from wf_households where invite_code = c);
   end loop;
-  update households set invite_code = c where id = p_household;
+  update wf_households set invite_code = c where id = p_household;
   return c;
 end;
 $$;
@@ -169,7 +169,7 @@ returns table (user_id uuid, email text, role text, joined_at timestamptz)
 language sql stable security definer set search_path = public, auth
 as $$
   select m.user_id, u.email::text, m.role, m.joined_at
-  from household_members m join auth.users u on u.id = m.user_id
+  from wf_household_members m join auth.users u on u.id = m.user_id
   where m.household_id = p_household and wf_is_member(p_household)
   order by m.joined_at;
 $$;
@@ -182,14 +182,14 @@ language plpgsql security definer set search_path = public
 as $$
 declare was_owner boolean;
 begin
-  delete from household_members where household_id = p_household and user_id = auth.uid()
+  delete from wf_household_members where household_id = p_household and user_id = auth.uid()
   returning role = 'owner' into was_owner;
-  if not exists (select 1 from household_members where household_id = p_household) then
-    delete from households where id = p_household;
+  if not exists (select 1 from wf_household_members where household_id = p_household) then
+    delete from wf_households where id = p_household;
   elsif was_owner then
-    update household_members set role = 'owner'
+    update wf_household_members set role = 'owner'
     where household_id = p_household
-      and user_id = (select user_id from household_members where household_id = p_household order by joined_at limit 1);
+      and user_id = (select user_id from wf_household_members where household_id = p_household order by joined_at limit 1);
   end if;
 end;
 $$;
@@ -200,11 +200,11 @@ returns void
 language plpgsql security definer set search_path = public
 as $$
 begin
-  if not exists (select 1 from household_members where household_id = p_household and user_id = auth.uid() and role = 'owner') then
+  if not exists (select 1 from wf_household_members where household_id = p_household and user_id = auth.uid() and role = 'owner') then
     raise exception 'only the owner can remove people';
   end if;
   if p_user = auth.uid() then raise exception 'use leave instead'; end if;
-  delete from household_members where household_id = p_household and user_id = p_user;
+  delete from wf_household_members where household_id = p_household and user_id = p_user;
 end;
 $$;
 
@@ -216,7 +216,7 @@ as $$
 declare h uuid;
 begin
   if auth.uid() is null then raise exception 'not signed in'; end if;
-  for h in select household_id from household_members where user_id = auth.uid() loop
+  for h in select household_id from wf_household_members where user_id = auth.uid() loop
     perform wf_leave(h);
   end loop;
   delete from auth.users where id = auth.uid();

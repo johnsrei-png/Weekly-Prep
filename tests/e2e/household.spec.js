@@ -34,8 +34,8 @@ test("bring over the old kitchen: its data comes along and loads before anything
   expect(db.households[id].name).toBe("The Johnsons");
   expect(db.legacy["smith-family"]).toBeUndefined();
   expect(await page.evaluate(() => localStorage.getItem("wt_household_code"))).toBeNull();
-  const firstLoad = db.log.findIndex((l) => l === "GET /households");
-  const firstSave = db.log.findIndex((l) => l === "PATCH /households");
+  const firstLoad = db.log.findIndex((l) => l === "GET /wf_households");
+  const firstSave = db.log.findIndex((l) => l === "PATCH /wf_households");
   expect(firstLoad).toBeGreaterThanOrEqual(0);
   expect(firstSave === -1 || firstLoad < firstSave).toBe(true);
   await page.getByRole("button", { name: /Pantry/ }).last().click();

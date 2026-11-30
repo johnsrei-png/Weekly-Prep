@@ -56,12 +56,12 @@ Netlify auto-deploys from `main`.
   Seed a kitchen with `openWithState(page, state)`, read it back with `savedState(page)`, fake AI functions with
   `fakeFunction(page, name, handler)` (see `tests/e2e/helpers.js`). Use exact button names: many share words.
   Account tests (`household.spec.js`) use `fakeSupabase(page, {...})` + `signIn(page)` from `tests/e2e/fakeSupabase.js`,
-  an in-memory stand-in for Supabase auth, the `wf_*` functions and the `households` table.
+  an in-memory stand-in for Supabase auth, the `wf_*` functions and the `wf_households` table.
 - `@playwright/test` is pinned to the preinstalled browser's version (1.63.0); don't bump it casually.
 
 ## Data
 - **Accounts (Supabase Auth, email + 6-digit code).** Households belong to their members (`supabase-accounts.sql`):
-  table `households` (`state` jsonb, `name`, `invite_code`) and `household_members` (`role` owner/member), with Row
+  tables `wf_households` (`state` jsonb, `name`, `invite_code`) and `wf_household_members` (`role` owner/member), with Row
   Level Security so people only see households they're in. Everything else goes through `wf_*` functions
   (`wf_my_households`, `wf_create_household`, `wf_claim_code` (brings a kitchen over from the old household-code table
   and deletes the old row), `wf_join`, `wf_invite_code`, `wf_new_invite`, `wf_members`, `wf_leave`, `wf_remove_member`,
