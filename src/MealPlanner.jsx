@@ -74,6 +74,42 @@ function toBase(qty, unit) {
   return { val: qty, base: "count" };
 }
 function norm(s) { return (s || "").trim().toLowerCase(); }
+
+// ---- Automatic recipe photos (TheMealDB's free API, no key needed) ----------
+// Tries the recipe's words from the end (dish words like "taco", "salad" usually come
+// last), then its main ingredient. Returns an image URL, "" if nothing fits, or null
+// if the lookup failed (so it can be retried later). `offset` picks a different match.
+const PHOTO_SKIP = new Set(["with", "and", "the", "a", "of", "in", "on", "easy", "quick", "simple", "healthy", "best", "homemade", "style", "bowls", "bowl", "skillet", "sheet", "pan", "one", "pot", "meal", "prep", "minute", "minutes", "slow", "cooker", "crockpot", "instant", "baked", "roasted", "grilled", "my", "mom's", "classic", "high", "protein", "low", "carb", "free"]);
+async function findRecipePhoto(r, offset = 0) {
+  const api = "https://www.themealdb.com/api/json/v1/1/";
+  const get = async (q) => {
+    try {
+      const res = await fetch(api + q);
+      if (!res.ok) return null;
+      return (await res.json()).meals || [];
+    } catch { return null; }
+  };
+  const seed = [...String(r.id || r.name)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) + offset;
+  const pick = (meals) => meals[seed % meals.length].strMealThumb;
+  let failed = false;
+  const name = String(r.name || "").toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
+  const exact = await get("search.php?s=" + encodeURIComponent(name));
+  if (exact === null) failed = true;
+  else if (exact.length && offset === 0) return exact[0].strMealThumb;
+  const words = name.split(/\s+/).filter((w) => w.length > 2 && !PHOTO_SKIP.has(w)).reverse();
+  for (const w of words) {
+    const hits = await get("search.php?s=" + encodeURIComponent(w));
+    if (hits === null) { failed = true; continue; }
+    if (hits.length) return pick(hits);
+  }
+  const main = (r.ingredients || []).find((i) => i.cat === "meat") || (r.ingredients || []).find((i) => i.cat === "produce") || (r.ingredients || [])[0];
+  if (main?.item) {
+    const hits = await get("filter.php?i=" + encodeURIComponent(String(main.item).toLowerCase().trim().replace(/\s+/g, "_")));
+    if (hits === null) failed = true;
+    else if (hits.length) return pick(hits);
+  }
+  return failed ? null : "";
+}
 // Looser key for spotting the same pantry item under a slightly different name:
 // ignores case, punctuation, word order, simple plurals and filler words.
 const NAME_FILLER = new Set(["organic", "fresh", "large", "small", "medium", "whole", "the", "of", "a", "an"]);
@@ -272,6 +308,7 @@ export default function MealPlanner() {
   const [prepPlan, setPrepPlan] = useState(null);       // saved: {week, created, names, summary, total_minutes, equipment, steps, storage, done}
   const [cook, setCook] = useState(null);               // open cook mode: {title, steps, ingredients, prep?}
   const [chatOpen, setChatOpen] = useState(false);      // chat assistant panel
+  const photoBusy = useRef(new Set());                  // recipe ids being looked up right now
   const [shopMode, setShopMode] = useState(false);      // full-screen in-store shopping view
   const [shopChecked, setShopChecked] = useState({});   // checked state within shopping mode
 
@@ -355,6 +392,36 @@ export default function MealPlanner() {
     }
   }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, loaded, household]);
 
+
+  // ---- Automatic photos: fill in recipes that haven't been looked up yet -----
+  // recipe.photo: URL = found, "" = looked but nothing fit, undefined = not looked up yet.
+  useEffect(() => {
+    if (!loaded) return;
+    const todo = recipes.filter((r) => r.photo === undefined && !photoBusy.current.has(r.id)).slice(0, 8);
+    if (!todo.length) return;
+    todo.forEach((r) => photoBusy.current.add(r.id));
+    (async () => {
+      for (const r of todo) {
+        const url = await findRecipePhoto(r);
+        if (url !== null) setRecipes((prev) => prev.map((x) => (x.id === r.id && x.photo === undefined ? { ...x, photo: url } : x)));
+        photoBusy.current.delete(r.id);
+      }
+    })();
+  }, [recipes, loaded]);
+  async function changePhoto(r, mode) {
+    if (mode === "remove") { setRecipes((prev) => prev.map((x) => (x.id === r.id ? { ...x, photo: "" } : x))); setViewRecipe((v) => (v && v.id === r.id ? { ...v, photo: "" } : v)); return; }
+    const offset = (r.photoTry || 0) + 1;
+    const url = await findRecipePhoto(r, offset);
+    if (url === null) { window.alert("Couldn't reach the photo library. Try again in a moment."); return; }
+    setRecipes((prev) => prev.map((x) => (x.id === r.id ? { ...x, photo: url, photoTry: offset } : x)));
+    setViewRecipe((v) => (v && v.id === r.id ? { ...v, photo: url, photoTry: offset } : v));
+  }
+  // A recipe's photo, or a soft placeholder when it has none.
+  const recipePhoto = (r, { h = 160, w = "100%", radius = 0, icon = 28 } = {}) => (
+    r?.photo
+      ? <img src={r.photo.endsWith(".jpg") || r.photo.endsWith(".png") ? `${r.photo}/medium` : r.photo} alt="" loading="lazy" style={{ width: w, height: h, objectFit: "cover", borderRadius: radius, display: "block", background: C.chip, flexShrink: 0 }} onError={(e) => { e.currentTarget.src = r.photo; }} />
+      : <div aria-hidden="true" style={{ width: w, height: h, borderRadius: radius, background: `linear-gradient(135deg, ${C.tint}, #F4EFE3)`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Utensils size={icon} color={C.sage} strokeWidth={1.6} /></div>
+  );
 
   // ---- Prep plan + cook mode ---------------------------------------------
   // Ingredient lines for a recipe, scaled to the current servings (same as the recipe popup).
@@ -1765,51 +1832,52 @@ export default function MealPlanner() {
     );
   }
 
+  const ratingsCount = (list) => list.filter((r) => ratings[r.id]).length;
   // Renders one saved-recipe card (used within each category group).
   function renderRecipeCard(r) {
     const cats = recipeCatMap[r.id] || [];
     const pickedUp = catPickup === r.id;
+    const adding = addingSavedFor?.recipeId === r.id;
+    const iconBtn = { width: 34, height: 34, borderRadius: 999, border: "none", background: "transparent", color: C.sub, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 };
     return (
-      <div key={r.id} style={{ background: C.cream, border: `1px solid ${pickedUp ? C.clay : C.line}`, borderRadius: 12, padding: isMobile ? "12px 14px" : "14px 16px", fontFamily: uiFont, outline: pickedUp ? `1px dashed ${C.clay}` : "none", outlineOffset: -3 }}>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
-          <div style={{ flex: "1 1 160px" }}>
-            <div style={{ fontSize: 16, fontWeight: 600, cursor: "pointer", textDecoration: "underline dotted", textUnderlineOffset: 3 }} onClick={() => setViewRecipe(r)}>{r.name}</div>
-            <div style={{ fontSize: 12.5, color: C.sub, marginTop: 2 }}>{r.time} min · makes {r.servings} · {(r.tags || []).slice(0, 3).join(", ")}</div>
-            <div style={{ display: "flex", alignItems: "center", gap: 2, marginTop: 6 }}>
-              {[1, 2, 3, 4, 5].map((s) => (
-                <button key={s} onClick={() => setRating(r.id, s)} title={`${s} star${s > 1 ? "s" : ""}`} style={{ background: "none", border: "none", cursor: "pointer", padding: 1, display: "flex" }}>
-                  <Star size={17} color={C.clay} fill={(ratings[r.id] || 0) >= s ? C.clay : "none"} />
+      <div key={r.id} style={{ gridColumn: adding ? "1 / -1" : undefined, background: C.cream, borderRadius: 18, overflow: "hidden", boxShadow: pickedUp ? `0 0 0 2px ${C.sage}` : "0 2px 12px rgba(24,20,31,.06)", display: "flex", flexDirection: "column" }}>
+        <div style={{ display: adding && !isMobile ? "flex" : "block" }}>
+          <div onClick={() => setViewRecipe(r)} style={{ cursor: "pointer", width: adding && !isMobile ? 220 : "100%", flexShrink: 0 }}>
+            {recipePhoto(r, { h: isMobile ? 120 : 170, radius: 0, icon: 30 })}
+          </div>
+          <div style={{ padding: isMobile ? "10px 12px 10px" : "14px 16px 12px", flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 1, marginBottom: 4 }}>
+              {[1, 2, 3, 4, 5].map((st) => (
+                <button key={st} onClick={() => setRating(r.id, st)} title={`${st} star${st > 1 ? "s" : ""}`} aria-label={`Rate ${st} star${st > 1 ? "s" : ""}`} style={{ background: "none", border: "none", cursor: "pointer", padding: 1, display: "flex" }}>
+                  <Star size={isMobile ? 13 : 14} color={C.ink} fill={(ratings[r.id] || 0) >= st ? C.ink : "none"} strokeWidth={1.8} />
                 </button>
               ))}
             </div>
+            <div onClick={() => setViewRecipe(r)} style={{ fontSize: isMobile ? 15 : 16.5, fontWeight: 700, lineHeight: 1.25, cursor: "pointer" }}>{r.name}</div>
+            <div style={{ fontSize: 12.5, color: C.sub, marginTop: 3 }}>{r.time} min · makes {r.servings}</div>
             {cats.length > 0 && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 8 }}>
                 {cats.map((c) => (
-                  <span key={c} style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, color: C.sageD, background: C.chip, borderRadius: 10, padding: "2px 8px" }}>
+                  <span key={c} style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11.5, fontWeight: 600, color: C.ink, background: C.chip, borderRadius: 999, padding: "2px 4px 2px 9px" }}>
                     {c}
-                    <button onClick={() => assignCat(r.id, c)} title={`Remove from ${c}`} style={{ background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex", padding: 0 }}><X size={11} /></button>
+                    <button onClick={() => assignCat(r.id, c)} title={`Remove from ${c}`} aria-label={`Remove from ${c}`} style={{ background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex", padding: 1 }}><X size={11} /></button>
                   </span>
                 ))}
               </div>
             )}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <button onClick={() => setCatPickup(pickedUp ? null : r.id)} title={pickedUp ? "Tap a category below to add it" : "Categorize"} style={{
-              ...stepBtn(C), width: "auto", padding: "0 10px", height: 32, gap: 5, fontSize: 12, fontWeight: 600,
-              background: pickedUp ? C.clay : C.cream, color: pickedUp ? "#fff" : C.sageD, borderColor: pickedUp ? C.clay : C.line,
-            }}><FolderPlus size={14} /> {isMobile ? "" : "Categorize"}</button>
-            <button onClick={() => { setPickDays([]); setAddingSavedFor(addingSavedFor?.recipeId === r.id ? null : { recipeId: r.id, meal: (r.tags || []).includes("breakfast") ? "breakfast" : (r.tags || []).includes("lunch") ? "lunch" : "dinner" }); }} style={{
-              display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", background: C.sage, color: "#fff",
-              border: "none", borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: "pointer",
-            }}><CalendarPlus size={14} /> {isMobile ? "Add" : "Add to plan"}</button>
-            <button onClick={() => unsaveRecipe(r.id)} title="Remove from library" style={{ background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex", padding: 4 }}>
-              <Trash2 size={17} />
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 2, marginTop: "auto", paddingTop: 10 }}>
+              <button onClick={() => { setPickDays([]); setAddingSavedFor(adding ? null : { recipeId: r.id, meal: (r.tags || []).includes("breakfast") ? "breakfast" : (r.tags || []).includes("lunch") ? "lunch" : "dinner" }); }} style={{
+                display: "flex", alignItems: "center", gap: 5, padding: isMobile ? "7px 11px" : "8px 14px", background: adding ? C.ctaD : C.cta, color: C.ctaInk,
+                border: "none", borderRadius: 999, fontSize: 13, fontWeight: 800, cursor: "pointer", marginRight: "auto", whiteSpace: "nowrap",
+              }}><CalendarPlus size={14} /> {isMobile ? "Add" : "Add to plan"}</button>
+              <button onClick={() => setCatPickup(pickedUp ? null : r.id)} title={pickedUp ? "Tap a category heading to add it" : "Categorize"} aria-label="Categorize" style={{ ...iconBtn, background: pickedUp ? C.sage : "transparent", color: pickedUp ? "#fff" : C.sub }}><FolderPlus size={16} /></button>
+              <button onClick={() => unsaveRecipe(r.id)} title="Remove from library" aria-label="Remove from library" style={iconBtn}><Trash2 size={16} /></button>
+            </div>
           </div>
         </div>
 
         {addingSavedFor?.recipeId === r.id && (
-          <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${C.line}` }}>
+          <div style={{ padding: isMobile ? "12px 12px 14px" : "14px 16px 16px", borderTop: `1px solid ${C.line}` }}>
             <div style={{ fontSize: 12, color: C.sub, marginBottom: 6 }}>Which meal?</div>
             <div style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
               {MEALS.map((mm) => (
@@ -2415,8 +2483,10 @@ export default function MealPlanner() {
                                 onDragStart={() => setDragDay(slotKey)}
                                 onDragEnd={() => { setDragDay(null); setDragOver(null); }}
                                 onClick={(e) => { e.stopPropagation(); if (moving) tapSlot(slotKey, true); else setViewRecipe(r); }}
-                                style={{ flex: "1 1 auto", minWidth: 0, cursor: "pointer", opacity: dragDay === slotKey ? .4 : 1 }}
+                                style={{ flex: "1 1 auto", minWidth: 0, cursor: "pointer", opacity: dragDay === slotKey ? .4 : 1, display: "flex", alignItems: "center", gap: 12 }}
                               >
+                                <div style={{ position: "relative", flexShrink: 0, filter: cooked ? "grayscale(.6) opacity(.75)" : "none" }}>{recipePhoto(r, { h: isMobile ? 54 : 52, w: isMobile ? 54 : 52, radius: 12, icon: 20 })}</div>
+                                <div style={{ minWidth: 0, flex: 1 }}>
                                 <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.005em", display: "flex", alignItems: "center", gap: 7, color: cooked ? C.sub : C.ink, textDecoration: cooked ? "line-through" : "none", textDecorationColor: "rgba(24,20,31,.35)" }}>
                                   {rColor && <span title="Same color = same batch" style={{ width: 8, height: 8, borderRadius: "50%", background: rColor, flexShrink: 0 }} />}
                                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: isMobile ? "normal" : "nowrap" }}>{r.name}</span>
@@ -2425,6 +2495,7 @@ export default function MealPlanner() {
                                   {ratings[r.id] ? <span style={{ color: C.ink, fontWeight: 700 }}>★ {ratings[r.id]} · </span> : null}
                                   {r.time} min · {defaultServings === (r.servings || defaultServings) ? `makes ${r.servings}` : `scaled to ${defaultServings}`}
                                   {recipeUsage[r.id] > 1 && ` · ${recipeUsage[r.id]} days`}
+                                </div>
                                 </div>
                               </div>
                             );
@@ -2534,36 +2605,34 @@ export default function MealPlanner() {
         {/* ---------------- RECIPES ---------------- */}
         {tab === "recipes" && (
           <div>
-            {/* Add from image */}
-            <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 14, padding: isMobile ? 14 : 18, marginBottom: 18, fontFamily: uiFont }}>
-              <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
-                <Camera size={17} color={C.sageD} /> Add a recipe from a photo
+            {/* Heading + add from a photo */}
+            <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
+              <div>
+                <h1 style={{ margin: 0, fontSize: isMobile ? 40 : 48, lineHeight: 1 }}>Recipes</h1>
+                <div style={{ fontSize: 15, color: C.sub, marginTop: 8 }}>{savedRecipes.length} saved{ratingsCount(savedRecipes) ? ` · ${ratingsCount(savedRecipes)} rated` : ""}</div>
               </div>
-              <p style={{ fontSize: 13, color: C.sub, margin: "0 0 12px" }}>
-                Snap or upload a photo of a recipe card, cookbook page, or screenshot — it'll be read and saved to your library.
-              </p>
               <label style={{
-                display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 18px", borderRadius: 10,
-                background: parsing ? C.line : C.clay, color: parsing ? C.sub : "#fff", fontSize: 14, fontWeight: 600,
+                display: "inline-flex", alignItems: "center", gap: 8, padding: "11px 20px", borderRadius: 999,
+                background: parsing ? C.line : C.cta, color: parsing ? C.sub : C.ctaInk, fontSize: 15, fontWeight: 800,
                 cursor: parsing ? "default" : "pointer",
               }}>
-                <Camera size={16} /> {parsing ? "Reading recipe…" : "Choose or take a photo"}
+                <Camera size={17} /> {parsing ? "Reading recipe…" : "Add from a photo"}
                 <input type="file" accept="image/*" disabled={parsing}
                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; parseImageFile(f); }}
                   style={{ display: "none" }} />
               </label>
-              {parseError && <div style={{ color: C.danger, fontSize: 13, marginTop: 10 }}>Couldn't read that image: {parseError}</div>}
             </div>
+            {parseError && <div style={{ color: C.danger, fontSize: 14, margin: "-8px 0 16px" }}>Couldn't read that image: {parseError}</div>}
 
             {/* Save from this week */}
             {weekRecipesUnsaved.length > 0 && (
               <div style={{ marginBottom: 18, fontFamily: uiFont }}>
-                <h3 style={{ fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD, marginBottom: 8 }}>In this week — not yet saved</h3>
+                <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 10 }}>On this week's plan, not saved yet</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {weekRecipesUnsaved.map((r) => (
                     <button key={r.id} onClick={() => saveRecipe(r)} style={{
-                      display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", borderRadius: 20,
-                      border: `1px solid ${C.line}`, background: C.cream, color: C.ink, fontSize: 13, cursor: "pointer",
+                      display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 999,
+                      border: `1.5px solid ${C.ink}`, background: C.cream, color: C.ink, fontSize: 13.5, fontWeight: 600, cursor: "pointer",
                     }}>
                       <Plus size={13} color={C.sage} /> {r.name}
                     </button>
@@ -2573,11 +2642,6 @@ export default function MealPlanner() {
             )}
 
             {/* Saved library, grouped by category */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-              <h3 style={{ fontFamily: uiFont, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD, margin: 0 }}>
-                Saved recipes ({savedRecipes.length})
-              </h3>
-            </div>
 
             {catPickup && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: C.warnBg, border: `1px solid ${C.clay}`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontFamily: uiFont, fontSize: 14 }}>
@@ -2594,6 +2658,7 @@ export default function MealPlanner() {
                 <div style={{ display: "grid", gap: 20 }}>
                   {recipeCats.map((cat) => {
                     const inCat = savedRecipes.filter((r) => (recipeCatMap[r.id] || []).includes(cat));
+                    if (!inCat.length && !catPickup) return null;   // empty categories show only while categorizing
                     return (
                       <div key={cat}>
                         <div
@@ -2604,8 +2669,8 @@ export default function MealPlanner() {
                             background: catPickup ? C.tint : "transparent", border: catPickup ? `1px dashed ${C.sage}` : "1px solid transparent",
                             borderRadius: 8, padding: catPickup ? "6px 10px" : "0",
                           }}>
-                          <span style={{ fontSize: 14, fontWeight: 700, color: C.ink }}>{cat}</span>
-                          <span style={{ fontSize: 12, color: C.sub }}>({inCat.length})</span>
+                          <h2 style={{ margin: 0, fontSize: isMobile ? 24 : 28, lineHeight: 1.1 }}>{cat}</h2>
+                          <span style={{ fontSize: 14, color: C.sub }}>{inCat.length}</span>
                           {catPickup && <span style={{ fontSize: 12, color: C.sageD, marginLeft: "auto" }}>tap to {(recipeCatMap[catPickup] || []).includes(cat) ? "remove" : "add"}</span>}
                           {!catPickup && (
                             <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
@@ -2615,14 +2680,21 @@ export default function MealPlanner() {
                           )}
                         </div>
                         {inCat.length > 0 ? (
-                          <div style={{ display: "grid", gap: 10 }}>{inCat.map(renderRecipeCard)}</div>
+                          <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2, minmax(0, 1fr))" : "repeat(auto-fill, minmax(210px, 1fr))", gap: isMobile ? 10 : 16 }}>{inCat.map(renderRecipeCard)}</div>
                         ) : (
-                          <div style={{ fontFamily: uiFont, fontSize: 13, color: C.sub, fontStyle: "italic", paddingLeft: 2 }}>No recipes here yet.</div>
+                          <div style={{ fontSize: 14, color: C.sub }}>Nothing here yet. Tap the folder icon on a recipe to add it.</div>
                         )}
                       </div>
                     );
                   })}
 
+                  {/* Uncategorized */}
+                  {uncategorized.length > 0 && (
+                    <div>
+                      <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 10 }}><h2 style={{ margin: 0, fontSize: isMobile ? 24 : 28, lineHeight: 1.1 }}>{uncategorized.length === savedRecipes.length ? "All recipes" : "Everything else"}</h2><span style={{ fontSize: 14, color: C.sub }}>{uncategorized.length}</span></div>
+                      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2, minmax(0, 1fr))" : "repeat(auto-fill, minmax(210px, 1fr))", gap: isMobile ? 10 : 16 }}>{uncategorized.map(renderRecipeCard)}</div>
+                    </div>
+                  )}
                   {/* Add a new category */}
                   <div style={{ display: "flex", gap: 8, fontFamily: uiFont }}>
                     <input
@@ -2630,21 +2702,14 @@ export default function MealPlanner() {
                       onChange={(e) => setNewCatInput(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter") { addRecipeCat(newCatInput); setNewCatInput(""); } }}
                       placeholder="New category…"
-                      style={{ flex: "0 1 200px", padding: "9px 12px", borderRadius: 9, border: `1px solid ${C.line}`, fontSize: 14, background: C.cream }}
+                      style={{ flex: "0 1 220px", padding: "10px 16px", borderRadius: 999, border: `1px solid ${C.line}`, fontSize: 14, background: C.cream }}
                     />
                     <button onClick={() => { addRecipeCat(newCatInput); setNewCatInput(""); }} disabled={!newCatInput.trim()} style={{
-                      display: "flex", alignItems: "center", gap: 5, padding: "9px 14px", borderRadius: 9, border: "none",
-                      background: newCatInput.trim() ? C.sage : C.line, color: newCatInput.trim() ? "#fff" : C.sub, fontSize: 14, fontWeight: 600, cursor: newCatInput.trim() ? "pointer" : "default",
+                      display: "flex", alignItems: "center", gap: 5, padding: "10px 16px", borderRadius: 999, border: `1.5px solid ${newCatInput.trim() ? C.ink : C.line}`,
+                      background: "transparent", color: newCatInput.trim() ? C.ink : C.sub, fontSize: 14, fontWeight: 700, cursor: newCatInput.trim() ? "pointer" : "default",
                     }}><Plus size={15} /> Add category</button>
                   </div>
 
-                  {/* Uncategorized */}
-                  {uncategorized.length > 0 && (
-                    <div>
-                      <div style={{ fontFamily: uiFont, fontSize: 14, fontWeight: 700, color: C.sub, marginBottom: 8 }}>Uncategorized <span style={{ fontWeight: 400, fontSize: 12 }}>({uncategorized.length})</span></div>
-                      <div style={{ display: "grid", gap: 10 }}>{uncategorized.map(renderRecipeCard)}</div>
-                    </div>
-                  )}
                 </div>
               );
             })()}
@@ -2654,36 +2719,36 @@ export default function MealPlanner() {
         {/* ---------------- GROCERY ---------------- */}
         {tab === "grocery" && (
           <div>
+            <div style={{ marginBottom: 18 }}>
+              <h1 style={{ margin: 0, fontSize: isMobile ? 40 : 48, lineHeight: 1 }}>Grocery list</h1>
+              <div style={{ fontSize: 15, color: C.sub, marginTop: 8 }}>{totalNeeded ? `${totalNeeded} item${totalNeeded !== 1 ? "s" : ""} · your pantry is already subtracted` : "Nothing to buy for your recipes yet"}</div>
+            </div>
             {totalNeeded === 0 ? (
-              <div style={{ textAlign: "center", padding: "40px 20px 24px", color: C.sub, fontFamily: uiFont }}>
-                <ShoppingCart size={40} style={{ opacity: .4 }} />
-                <p style={{ fontSize: 16, marginBottom: 4 }}>Nothing from your recipes to buy yet.</p>
-                <p style={{ fontSize: 14, marginTop: 0 }}>Plan some meals, or add extras below.</p>
+              <div style={{ background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", textAlign: "center", padding: "36px 20px", color: C.sub, marginBottom: 24 }}>
+                <ShoppingCart size={34} color={C.sage} strokeWidth={1.6} />
+                <p style={{ fontSize: 16, color: C.ink, fontWeight: 700, margin: "10px 0 4px" }}>You're all set</p>
+                <p style={{ fontSize: 14, margin: 0 }}>Plan some meals, or add extras below.</p>
               </div>
             ) : (
               <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, fontFamily: uiFont, flexWrap: "wrap", gap: 10 }}>
-                  <span style={{ fontSize: 14, color: C.sub }}>{totalNeeded} items · each recipe once, scaled to {defaultServings} servings · pantry deducted</span>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button onClick={() => { setShopChecked({}); setShopMode(true); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.clay, color: "#fff", border: "none", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
-                      <ShoppingCart size={16} /> Shop
-                    </button>
-                    <button onClick={estimateCost} disabled={costEstimating} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.cream, color: C.ink, border: `1px solid ${C.line}`, borderRadius: 10, cursor: costEstimating ? "wait" : "pointer", fontSize: 14, fontWeight: 600, opacity: costEstimating ? .7 : 1 }}>
-                      <DollarSign size={16} /> {costEstimating ? "Estimating…" : "Estimate cost"}
-                    </button>
-                    <button onClick={shareList} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.sage, color: "#fff", border: "none", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
-                      <Send size={16} /> Text list
-                    </button>
-                    <button onClick={exportList} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", background: C.cream, color: C.ink, border: `1px solid ${C.line}`, borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600 }}>
-                      <Download size={16} /> Export
-                    </button>
-                  </div>
-                </div>
+                {(() => {
+                  const outline = { display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", background: "transparent", color: C.ink, border: `1.5px solid ${C.ink}`, borderRadius: 999, cursor: "pointer", fontSize: 14, fontWeight: 700 };
+                  return (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 20 }}>
+                      <button onClick={() => { setShopChecked({}); setShopMode(true); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "11px 20px", background: C.cta, color: C.ctaInk, border: "none", borderRadius: 999, cursor: "pointer", fontSize: 15, fontWeight: 800 }}>
+                        <ShoppingCart size={17} /> Start shopping
+                      </button>
+                      <button onClick={shareList} style={outline}><Send size={15} /> Text list</button>
+                      <button onClick={estimateCost} disabled={costEstimating} style={{ ...outline, opacity: costEstimating ? .6 : 1, cursor: costEstimating ? "wait" : "pointer" }}><DollarSign size={15} /> {costEstimating ? "Estimating…" : "Estimate cost"}</button>
+                      <button onClick={exportList} style={outline}><Download size={15} /> Export</button>
+                    </div>
+                  );
+                })()}
                 {costError && <div style={{ fontFamily: uiFont, fontSize: 13, color: C.danger, marginBottom: 14 }}>Couldn't estimate: {costError}</div>}
                 {costEstimate !== null && (
-                  <div style={{ display: "flex", alignItems: "baseline", gap: 10, background: C.tint, border: `1px solid ${C.sage}`, borderRadius: 12, padding: "12px 16px", marginBottom: 18, fontFamily: uiFont, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 22, fontWeight: 700, color: C.sageD }}>≈ ${costEstimate.toFixed(2)}</span>
-                    <span style={{ fontSize: 12.5, color: C.sub }}>rough estimate · average US prices, not your store or current sales</span>
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 10, background: C.sage, color: "#fff", borderRadius: 18, padding: "16px 20px", marginBottom: 20, flexWrap: "wrap" }}>
+                    <span style={{ fontFamily: displayFont, fontSize: 34, lineHeight: 1 }}>≈ ${costEstimate.toFixed(2)}</span>
+                    <span style={{ fontSize: 13, color: "rgba(255,255,255,.8)" }}>rough estimate · average US prices, not your store or current sales</span>
                   </div>
                 )}
                 {gMergeFrom && (
@@ -2697,9 +2762,9 @@ export default function MealPlanner() {
                   const arr = groceryList[cat];
                   if (!arr?.length) return null;
                   return (
-                    <div key={cat} style={{ marginBottom: 22 }}>
-                      <h3 style={{ fontFamily: uiFont, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD, marginBottom: 8 }}>{CAT_LABEL[cat]}</h3>
-                      <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 12, overflow: "hidden" }}>
+                    <div key={cat} style={{ marginBottom: 24 }}>
+                      <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 10 }}><h2 style={{ margin: 0, fontSize: isMobile ? 24 : 26, lineHeight: 1.1 }}>{CAT_LABEL[cat]}</h2><span style={{ fontSize: 14, color: C.sub }}>{arr.length}</span></div>
+                      <div style={{ background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", overflow: "hidden" }}>
                         {arr.map((n, i) => {
                           const key = norm(n.item) + n.unit;
                           const done = checked[key];
@@ -2710,10 +2775,10 @@ export default function MealPlanner() {
                             <div key={key} onClick={() => {
                               if (gMergeFrom) { if (canTarget) mergeGroceryInto(gMergeFrom, n); else if (isSource) setGMergeFrom(null); return; }
                               toggleCheck(key);
-                            }} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: i ? `1px solid ${C.line}` : "none", cursor: gMergeFrom && !canTarget && !isSource ? "default" : "pointer", background: isSource ? "#E9EFE4" : canTarget ? "#FBFAF6" : "transparent", opacity: gMergeFrom && !canTarget && !isSource ? 0.5 : 1 }}>
-                              <div style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, border: `2px solid ${done ? C.sage : C.line}`, background: done ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={14} color="#fff" />}</div>
-                              <span style={{ flex: 1, fontFamily: uiFont, fontSize: 15, textDecoration: done ? "line-through" : "none", color: done ? C.sub : C.ink }}>
-                                {n.isSnack ? n.item : <><strong style={{ fontWeight: 600 }}>{fmtNeed(n)}</strong> {n.item}</>}
+                            }} style={{ display: "flex", alignItems: "center", gap: 12, padding: isMobile ? "13px 14px" : "14px 18px", borderTop: i ? `1px solid ${C.line}` : "none", cursor: gMergeFrom && !canTarget && !isSource ? "default" : "pointer", background: isSource ? C.tint : canTarget ? "#FCFBFD" : "transparent", opacity: gMergeFrom && !canTarget && !isSource ? 0.5 : 1 }}>
+                              <div style={{ width: 24, height: 24, borderRadius: 999, flexShrink: 0, border: `2px solid ${done ? C.sage : "#C9C6D0"}`, background: done ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={14} color="#fff" strokeWidth={3} />}</div>
+                              <span style={{ flex: 1, minWidth: 0, fontSize: 15.5, textDecoration: done ? "line-through" : "none", color: done ? C.sub : C.ink }}>
+                                {n.isSnack ? n.item : <><span style={{ fontWeight: 700 }}>{n.item}</span> <span style={{ color: C.sub }}>{fmtNeed(n)}</span></>}
                                 {sources.length > 0 && (
                                   <span style={{ display: "block", fontSize: 12, color: C.sub, marginTop: 2, textDecoration: "none" }}>
                                     includes {sources.map((sk, si) => (
@@ -2723,12 +2788,12 @@ export default function MealPlanner() {
                                 )}
                               </span>
                               {!n.isSnack && !gMergeFrom && (
-                                <button onClick={(e) => { e.stopPropagation(); setGMergeFrom(n); }} title="Merge this into another item" style={{ flexShrink: 0, display: "flex", alignItems: "center", padding: "4px 7px", background: "transparent", border: `1px solid ${C.line}`, borderRadius: 14, color: C.sub, cursor: "pointer" }}>
-                                  <GitMerge size={13} />
+                                <button onClick={(e) => { e.stopPropagation(); setGMergeFrom(n); }} title="Merge this into another item" aria-label="Merge into another item" style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, background: "transparent", border: "none", borderRadius: 999, color: C.sub, cursor: "pointer" }}>
+                                  <GitMerge size={16} />
                                 </button>
                               )}
-                              <button onClick={(e) => { e.stopPropagation(); takeOffItem(n); }} title="I already have this — take it off and add to pantry" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "4px 10px", background: "transparent", border: `1px solid ${C.line}`, borderRadius: 14, color: C.sub, fontSize: 12, fontFamily: uiFont, cursor: "pointer", fontWeight: 600 }}>
-                                <Check size={12} /> have it
+                              <button onClick={(e) => { e.stopPropagation(); takeOffItem(n); }} title="I already have this — take it off and add to pantry" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "6px 12px", background: "transparent", border: `1.5px solid ${C.line}`, borderRadius: 999, color: C.ink, fontSize: 12.5, cursor: "pointer", fontWeight: 700, whiteSpace: "nowrap" }}>
+                                Have it
                               </button>
                             </div>
                           );
@@ -2741,17 +2806,17 @@ export default function MealPlanner() {
             )}
 
             {/* Extras — non-pantry add-ons */}
-            <div style={{ marginBottom: 22 }}>
-              <h3 style={{ fontFamily: uiFont, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD, marginBottom: 8 }}>Extras</h3>
+            <div style={{ marginBottom: 24 }}>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 10 }}><h2 style={{ margin: 0, fontSize: isMobile ? 24 : 26, lineHeight: 1.1 }}>Extras</h2><span style={{ fontSize: 14, color: C.sub }}>paper towels, coffee, anything else</span></div>
               {extras.length > 0 && (
-                <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 12, overflow: "hidden", marginBottom: 10 }}>
+                <div style={{ background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", overflow: "hidden", marginBottom: 10 }}>
                   {extras.map((x, i) => (
-                    <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: i ? `1px solid ${C.line}` : "none" }}>
-                      <div onClick={() => toggleExtraDone(x.id)} style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, cursor: "pointer", border: `2px solid ${x.done ? C.sage : C.line}`, background: x.done ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{x.done && <Check size={14} color="#fff" />}</div>
-                      <span onClick={() => toggleExtraDone(x.id)} style={{ flex: 1, fontFamily: uiFont, fontSize: 15, cursor: "pointer", textDecoration: x.done ? "line-through" : "none", color: x.done ? C.sub : C.ink }}>{x.text}</span>
+                    <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: isMobile ? "13px 14px" : "14px 18px", borderTop: i ? `1px solid ${C.line}` : "none" }}>
+                      <div onClick={() => toggleExtraDone(x.id)} style={{ width: 24, height: 24, borderRadius: 999, flexShrink: 0, cursor: "pointer", border: `2px solid ${x.done ? C.sage : "#C9C6D0"}`, background: x.done ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{x.done && <Check size={14} color="#fff" strokeWidth={3} />}</div>
+                      <span onClick={() => toggleExtraDone(x.id)} style={{ flex: 1, fontSize: 15.5, fontWeight: 600, cursor: "pointer", textDecoration: x.done ? "line-through" : "none", color: x.done ? C.sub : C.ink }}>{x.text}</span>
                       <button onClick={() => toggleExtraRecurring(x.id)} title={x.recurring ? "Recurring — kept each week. Tap to make one-time." : "One-time — clears next week. Tap to keep weekly."} style={{
-                        flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "4px 10px", borderRadius: 14, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: uiFont,
-                        border: `1px solid ${x.recurring ? C.sage : C.line}`, background: x.recurring ? C.sage : "transparent", color: x.recurring ? "#fff" : C.sub,
+                        flexShrink: 0, display: "flex", alignItems: "center", gap: 4, padding: "6px 11px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, cursor: "pointer",
+                        border: `1.5px solid ${x.recurring ? C.sage : C.line}`, background: x.recurring ? C.sage : "transparent", color: x.recurring ? "#fff" : C.ink,
                       }}>
                         <RefreshCw size={12} /> {x.recurring ? "weekly" : "one-time"}
                       </button>
@@ -2765,13 +2830,13 @@ export default function MealPlanner() {
                   value={extraInput}
                   onChange={(e) => setExtraInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && addExtra(extraInput)}
-                  placeholder="Add an item (e.g. paper towels, coffee)"
-                  style={{ flex: 1, padding: "10px 12px", borderRadius: 9, border: `1px solid ${C.line}`, fontSize: 14, background: C.cream }}
+                  placeholder="Add an item"
+                  style={{ flex: 1, minWidth: 0, padding: "12px 18px", borderRadius: 999, border: `1px solid ${C.line}`, fontSize: 15, background: C.cream }}
                 />
                 <button onClick={() => addExtra(extraInput)} disabled={!extraInput.trim()} style={{
-                  display: "flex", alignItems: "center", gap: 6, padding: "10px 16px", borderRadius: 9, border: "none",
-                  background: extraInput.trim() ? C.sage : C.line, color: extraInput.trim() ? "#fff" : C.sub,
-                  fontSize: 14, fontWeight: 600, cursor: extraInput.trim() ? "pointer" : "default",
+                  display: "flex", alignItems: "center", gap: 6, padding: "12px 18px", borderRadius: 999, border: "none",
+                  background: extraInput.trim() ? C.ink : C.line, color: extraInput.trim() ? "#fff" : C.sub,
+                  fontSize: 14.5, fontWeight: 700, cursor: extraInput.trim() ? "pointer" : "default",
                 }}><Plus size={16} /> Add</button>
               </div>
             </div>
@@ -2781,33 +2846,31 @@ export default function MealPlanner() {
         {/* ---------------- INVENTORY ---------------- */}
         {tab === "inventory" && (
           <div>
-            <p style={{ fontFamily: uiFont, fontSize: 14, color: C.sub, marginTop: 0 }}>
-              Track what's in your kitchen with amounts. Set a "low at" threshold and you'll get a heads-up when you're running out.
-            </p>
-
-            {/* Scan a receipt */}
-            <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 14, padding: isMobile ? 14 : 18, marginBottom: 18, fontFamily: uiFont }}>
-              <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
-                <Camera size={17} color={C.sageD} /> Scan a grocery receipt
+            <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
+              <div>
+                <h1 style={{ margin: 0, fontSize: isMobile ? 40 : 48, lineHeight: 1 }}>Pantry</h1>
+                <div style={{ fontSize: 15, color: C.sub, marginTop: 8 }}>{inventory.length} item{inventory.length !== 1 ? "s" : ""}{lowStock.length ? ` · ${lowStock.length} running low` : ""}</div>
               </div>
-              <p style={{ fontSize: 13, color: C.sub, margin: "0 0 12px" }}>
-                Snap a photo of your receipt — the items will be read so you can review and add them to your pantry.
-              </p>
               <label style={{
-                display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 18px", borderRadius: 10,
-                background: receiptParsing ? C.line : C.clay, color: receiptParsing ? C.sub : "#fff", fontSize: 14, fontWeight: 600,
+                display: "inline-flex", alignItems: "center", gap: 8, padding: "11px 20px", borderRadius: 999,
+                background: receiptParsing ? C.line : C.cta, color: receiptParsing ? C.sub : C.ctaInk, fontSize: 15, fontWeight: 800,
                 cursor: receiptParsing ? "default" : "pointer",
               }}>
-                <Camera size={16} /> {receiptParsing ? "Reading receipt…" : "Choose or take a photo"}
+                <Camera size={17} /> {receiptParsing ? "Reading receipt…" : "Scan a receipt"}
                 <input type="file" accept="image/*" disabled={receiptParsing}
                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; parseReceiptFile(f); }}
                   style={{ display: "none" }} />
               </label>
-              {receiptError && <div style={{ color: C.danger, fontSize: 13, marginTop: 10 }}>Couldn't read that receipt: {receiptError}</div>}
+            </div>
+
+            {/* Receipt review (only while there's something to review) */}
+            <div style={receiptItems || receiptError ? { background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", padding: isMobile ? 14 : 18, marginBottom: 18 } : { display: "none" }}>
+              {receiptItems && <div style={{ fontFamily: displayFont, fontSize: 24, lineHeight: 1.1, marginBottom: 4 }}>From your receipt</div>}
+              {receiptError && <div style={{ color: C.danger, fontSize: 14 }}>Couldn't read that receipt: {receiptError}</div>}
 
               {/* Review parsed items */}
               {receiptItems && (
-                <div style={{ marginTop: 16, borderTop: `1px solid ${C.line}`, paddingTop: 14 }}>
+                <div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
                     <span style={{ fontSize: 13, color: C.sub }}>{receiptItems.filter((i) => i.include).length} of {receiptItems.length} selected · uncheck any you don't want, edit as needed{receiptItems.some((i) => i.include && i.match && i.combine) ? ` · ${receiptItems.filter((i) => i.include && i.match && i.combine).length} will combine with pantry items` : ""}</span>
                   </div>
@@ -2843,16 +2906,17 @@ export default function MealPlanner() {
                     ))}
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
-                    <button onClick={confirmReceipt} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", background: C.sage, color: "#fff", border: "none", borderRadius: 9, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
-                      <Plus size={15} /> Add selected to pantry
+                    <button onClick={confirmReceipt} style={{ display: "flex", alignItems: "center", gap: 6, padding: "11px 20px", background: C.cta, color: C.ctaInk, border: "none", borderRadius: 999, fontSize: 15, fontWeight: 800, cursor: "pointer" }}>
+                      <Plus size={16} /> Add to pantry
                     </button>
-                    <button onClick={cancelReceipt} style={{ padding: "9px 16px", background: "transparent", color: C.sub, border: `1px solid ${C.line}`, borderRadius: 9, fontSize: 14, cursor: "pointer" }}>Cancel</button>
+                    <button onClick={cancelReceipt} style={{ padding: "11px 18px", background: "transparent", color: C.ink, border: `1.5px solid ${C.ink}`, borderRadius: 999, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Cancel</button>
                   </div>
                 </div>
               )}
             </div>
 
-            <div style={{ display: "flex", gap: 8, marginBottom: 20, fontFamily: uiFont, flexWrap: "wrap", alignItems: "center" }}>
+            <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>Add an item</div>
+            <div style={{ display: "flex", gap: 8, marginBottom: 24, flexWrap: "wrap", alignItems: "center" }}>
               <div style={{ position: "relative", flex: isMobile ? "1 1 100%" : "2 1 150px" }}>
                 <input
                   placeholder="Item (e.g. olive oil)"
@@ -2881,7 +2945,7 @@ export default function MealPlanner() {
                 {["oz", "lb", "g", "kg", "cup", "tbsp", "tsp", "can", "clove", "bunch", "head", "pint", "bag", "scoop", "each"].map((u) => <option key={u} value={u === "each" ? "" : u}>{u}</option>)}
               </select>
               <input placeholder="Low at" value={newInv.lowAt} onChange={(e) => setNewInv({ ...newInv, lowAt: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addInventory()} style={inp(C, isMobile ? "1 1 70px" : "0 1 70px")} title="Warn when quantity drops to this" />
-              <button onClick={addInventory} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "10px 16px", background: C.sage, color: "#fff", border: "none", borderRadius: 9, cursor: "pointer", fontSize: 14, fontWeight: 600, flex: isMobile ? "1 1 100%" : "0 0 auto" }}><Plus size={16} /> Add</button>
+              <button onClick={addInventory} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "12px 20px", background: C.ink, color: "#fff", border: "none", borderRadius: 999, cursor: "pointer", fontSize: 14.5, fontWeight: 700, flex: isMobile ? "1 1 100%" : "0 0 auto" }}><Plus size={16} /> Add</button>
             </div>
 
             {inventory.length === 0 ? (
@@ -2891,7 +2955,7 @@ export default function MealPlanner() {
                 {inventory.length > 1 && (
                   <div style={{ marginBottom: 10, fontFamily: uiFont }}>
                     {dupGroups === null ? (
-                      <button onClick={findDuplicates} disabled={dupLoading} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", background: "transparent", color: dupLoading ? C.sub : C.sageD, border: `1px solid ${C.line}`, borderRadius: 9, fontSize: 13, fontWeight: 600, cursor: dupLoading ? "default" : "pointer" }}>
+                      <button onClick={findDuplicates} disabled={dupLoading} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 15px", background: "transparent", color: dupLoading ? C.sub : C.ink, border: `1.5px solid ${dupLoading ? C.line : C.ink}`, borderRadius: 999, fontSize: 13.5, fontWeight: 700, cursor: dupLoading ? "default" : "pointer" }}>
                         <Search size={14} /> {dupLoading ? "Checking for duplicates…" : "Find duplicates"}
                       </button>
                     ) : (
@@ -2936,12 +3000,12 @@ export default function MealPlanner() {
                 )}
                 {inventory.length > 4 && (
                   <div style={{ position: "relative", marginBottom: 10, fontFamily: uiFont }}>
-                    <Search size={15} color={C.sub} style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)" }} />
+                    <Search size={16} color={C.sub} style={{ position: "absolute", left: 15, top: "50%", transform: "translateY(-50%)" }} />
                     <input
                       value={pantrySearch}
                       onChange={(e) => setPantrySearch(e.target.value)}
                       placeholder="Search pantry…"
-                      style={{ width: "100%", padding: "9px 12px 9px 34px", borderRadius: 9, border: `1px solid ${C.line}`, fontSize: 14, background: C.cream }}
+                      style={{ width: "100%", padding: "11px 14px 11px 38px", borderRadius: 999, border: `1px solid ${C.line}`, fontSize: 15, background: C.cream }}
                     />
                     {pantrySearch && (
                       <button onClick={() => setPantrySearch("")} style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex", padding: 4 }}><X size={15} /></button>
@@ -2955,7 +3019,7 @@ export default function MealPlanner() {
                     return <div style={{ fontFamily: uiFont, fontSize: 14, color: C.sub, padding: "16px 4px" }}>No pantry items match "{pantrySearch}".</div>;
                   }
                   return (
-                <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 12, overflow: "hidden" }}>
+                <div style={{ background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", overflow: "hidden" }}>
                   {inventory.map((inv, i) => {
                     if (q && !norm(inv.item).includes(q)) return null;
                     const low = inv.lowAt && parseFloat(inv.qty) <= parseFloat(inv.lowAt);
@@ -2964,16 +3028,21 @@ export default function MealPlanner() {
                     return (
                       <div key={i}
                         onClick={() => { if (isMergeTarget) mergeInventory(mergeFrom, i); }}
-                        style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderTop: `1px solid ${C.line}`, fontFamily: uiFont, background: isMergeSource ? C.warnBg : (low ? "#FDF6E7" : "transparent"), cursor: isMergeTarget ? "pointer" : "default", outline: isMergeTarget ? `1px dashed ${C.sage}` : "none", outlineOffset: -3 }}>
-                        <span style={{ flex: 1, fontSize: 15 }}>
-                          <strong style={{ fontWeight: 600 }}>{inv.qty}{inv.unit ? " " + inv.unit : ""}</strong> {inv.item}
-                          {low && <span style={{ color: C.amber, fontSize: 12, marginLeft: 8 }}>· low</span>}
+                        style={{ display: "flex", alignItems: "center", gap: 8, padding: isMobile ? "12px 12px 12px 16px" : "13px 14px 13px 20px", borderTop: `1px solid ${C.line}`, background: isMergeSource ? C.warnBg : "transparent", cursor: isMergeTarget ? "pointer" : "default", outline: isMergeTarget ? `1px dashed ${C.sage}` : "none", outlineOffset: -3 }}>
+                        <span style={{ flex: 1, minWidth: 0, fontSize: 15.5 }}>
+                          <span style={{ fontWeight: 700 }}>{inv.item}</span>
+                          <span style={{ display: "block", fontSize: 13, color: C.sub, marginTop: 1 }}>
+                            {inv.qty}{inv.unit ? " " + inv.unit : ""}{inv.lowAt ? ` · low at ${inv.lowAt}` : ""}
+                            {low && <span style={{ marginLeft: 6, color: C.warn, background: C.warnBg, fontWeight: 700, fontSize: 11.5, borderRadius: 999, padding: "1px 8px" }}>Running low</span>}
+                          </span>
                           {isMergeTarget && <span style={{ color: C.sageD, fontSize: 12, marginLeft: 8 }}>· tap to merge here</span>}
                         </span>
                         {mergeFrom === null && (
                           <>
-                            <button onClick={() => adjustInv(i, -1)} style={stepBtn(C)}><Minus size={13} /></button>
-                            <button onClick={() => adjustInv(i, 1)} style={stepBtn(C)}><Plus size={13} /></button>
+                            <div style={{ display: "flex", alignItems: "center", border: `1.5px solid ${C.line}`, borderRadius: 999, flexShrink: 0 }}>
+                              <button onClick={() => adjustInv(i, -1)} aria-label={`Less ${inv.item}`} style={{ width: 32, height: 30, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.ink }}><Minus size={14} /></button>
+                              <button onClick={() => adjustInv(i, 1)} aria-label={`More ${inv.item}`} style={{ width: 32, height: 30, border: "none", borderLeft: `1px solid ${C.line}`, background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.ink }}><Plus size={14} /></button>
+                            </div>
                             <button onClick={() => setMergeFrom(i)} title="Merge this into another item" style={{ background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex", padding: 4 }} disabled={inventory.length < 2}><GitMerge size={16} /></button>
                             <button onClick={() => removeInventory(i)} title="Remove" style={{ background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex" }}><Trash2 size={17} /></button>
                           </>
@@ -3006,8 +3075,18 @@ export default function MealPlanner() {
         const scaled = scale !== 1;
         const closeAll = () => { setViewRecipe(null); setEditDraft(null); };
         return (
-        <div onClick={closeAll} style={{ position: "fixed", inset: 0, background: "rgba(17,24,20,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, zIndex: 50 }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: C.bg, borderRadius: 16, maxWidth: 520, width: "100%", maxHeight: "85vh", overflow: "auto", padding: isMobile ? 18 : 26 }}>
+        <div onClick={closeAll} style={{ position: "fixed", inset: 0, background: "rgba(24,20,31,.5)", display: "flex", alignItems: isMobile ? "flex-end" : "center", justifyContent: "center", padding: isMobile ? 0 : 20, zIndex: 50 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: C.cream, borderRadius: isMobile ? "22px 22px 0 0" : 22, maxWidth: 560, width: "100%", maxHeight: isMobile ? "92vh" : "88vh", overflow: "auto", padding: isMobile ? "0 18px 28px" : "0 28px 28px" }}>
+            {!editing && (
+              <div style={{ margin: isMobile ? "0 -18px 18px" : "0 -28px 20px", position: "relative" }}>
+                {recipePhoto(viewRecipe, { h: isMobile ? 220 : 260, radius: 0, icon: 44 })}
+                <div style={{ position: "absolute", left: 12, bottom: 12, display: "flex", gap: 6 }}>
+                  <button onClick={() => changePhoto(viewRecipe, "next")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>{viewRecipe.photo ? "Try another photo" : "Find a photo"}</button>
+                  {viewRecipe.photo && <button onClick={() => changePhoto(viewRecipe, "remove")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Remove photo</button>}
+                </div>
+              </div>
+            )}
+            {editing && <div style={{ height: isMobile ? 18 : 26 }} />}
 
             {editing ? (
               /* ---- EDIT MODE ---- */
@@ -3073,7 +3152,7 @@ export default function MealPlanner() {
               /* ---- VIEW MODE ---- */
               <>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-              <h2 style={{ margin: 0, fontSize: 24 }}>{viewRecipe.name}</h2>
+              <h2 style={{ margin: 0, fontSize: isMobile ? 28 : 32, lineHeight: 1.1 }}>{viewRecipe.name}</h2>
               <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                 <button onClick={() => startEdit(viewRecipe)} title="Edit recipe" style={{ background: "none", border: "none", cursor: "pointer", color: C.sageD, display: "flex", padding: 4 }}><Pencil size={19} /></button>
                 <button onClick={closeAll} style={{ background: "none", border: "none", cursor: "pointer", color: C.sub, display: "flex", padding: 4 }}><X size={22} /></button>
@@ -3084,18 +3163,18 @@ export default function MealPlanner() {
               {scaled && <span style={{ color: C.clay }}> (recipe makes {baseServings})</span>}
             </p>
             {viewRecipe.steps?.length > 0 && (
-              <button onClick={() => startRecipeCookMode(viewRecipe)} style={{ display: "flex", alignItems: "center", gap: 7, padding: "9px 15px", background: C.sage, color: "#fff", border: "none", borderRadius: 10, fontFamily: uiFont, fontSize: 14, fontWeight: 700, cursor: "pointer", marginBottom: 4 }}>
+              <button onClick={() => startRecipeCookMode(viewRecipe)} style={{ display: "flex", alignItems: "center", gap: 7, padding: "11px 20px", background: C.cta, color: C.ctaInk, border: "none", borderRadius: 999, fontFamily: uiFont, fontSize: 15, fontWeight: 800, cursor: "pointer", marginBottom: 6 }}>
                 <ChefHat size={16} /> Cook mode
               </button>
             )}
-            <h3 style={{ fontFamily: uiFont, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD }}>Ingredients</h3>
-            <ul style={{ fontFamily: uiFont, fontSize: 14, lineHeight: 1.8, paddingLeft: 20 }}>
+            <h3 style={{ fontFamily: displayFont, fontWeight: 400, fontSize: 24, margin: "22px 0 6px" }}>Ingredients</h3>
+            <ul style={{ fontSize: 15.5, lineHeight: 1.8, paddingLeft: 20, marginTop: 0 }}>
               {viewRecipe.ingredients.map((ing, i) => <li key={i}>{fmtQty(ing.qty * scale)}{ing.unit ? " " + ing.unit : ""} {ing.item}</li>)}
             </ul>
             {viewRecipe.steps?.length > 0 && (
               <>
-                <h3 style={{ fontFamily: uiFont, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD }}>Steps</h3>
-                <ol style={{ fontFamily: uiFont, fontSize: 14, lineHeight: 1.7, paddingLeft: 20 }}>
+                <h3 style={{ fontFamily: displayFont, fontWeight: 400, fontSize: 24, margin: "22px 0 6px" }}>Steps</h3>
+                <ol style={{ fontSize: 15.5, lineHeight: 1.7, paddingLeft: 20, marginTop: 0 }}>
                   {viewRecipe.steps.map((s, i) => <li key={i}>{s}</li>)}
                 </ol>
               </>
@@ -3208,7 +3287,7 @@ function stepBtn(C) {
   return { width: 26, height: 26, borderRadius: 7, border: `1px solid ${C.line}`, background: C.cream, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.ink };
 }
 function inp(C, flex) {
-  return { flex, padding: "10px 12px", borderRadius: 9, border: `1px solid ${C.line}`, fontSize: 14, background: C.cream };
+  return { flex, padding: "12px 16px", borderRadius: 999, border: `1px solid ${C.line}`, fontSize: 15, background: C.cream, color: C.ink, minWidth: 0 };
 }
 function prefLabel(C) {
   return { display: "block", fontSize: 12, fontWeight: 700, color: C.sageD, marginBottom: 6 };

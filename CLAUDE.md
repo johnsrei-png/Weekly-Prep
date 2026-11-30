@@ -13,6 +13,15 @@ Netlify auto-deploys from `main`.
 
 ## Stack
 - React 18 + Vite 5 + `vite-plugin-pwa`. Icons from `lucide-react`. Inline styles only, with colors from the `C` theme object.
+- **Design system** (modeled on CookUnity's site): headings in DM Serif Display (`h1`/`h2` get it from `src/main.jsx`;
+  elsewhere use `displayFont`), body in Figtree (`uiFont`). Colors in `C`: deep green `sage` (#00693E) for brand and
+  "done" states, yellow `cta` (#FFC84E) with dark `ctaInk` text for the one main button per screen, near-black `ink`,
+  gray `bg` page with white cards (radius 18, soft shadow, no borders). Buttons are pills (`borderRadius: 999`):
+  yellow = primary, 1.5px dark outline = secondary, plain icons for row actions. Phones get a bottom tab bar (`navBtn`);
+  desktop gets underline tabs in the top bar (`tabBtn`). Keep page copy short; no uppercase letter-spaced labels.
+- **Recipe photos** come automatically from TheMealDB's free API (`findRecipePhoto`, no key; test key "1" is meant
+  for personal/dev use). Stored as `recipe.photo` (URL, `""` = none found, undefined = not looked up yet); the effect
+  fills in missing ones. `recipePhoto(r, {h, w, radius})` renders the photo or a placeholder.
 - `src/MealPlanner.jsx`: almost the whole app (~2,900 lines, one component holding all state and UI). `src/supabase.js`: the
   Supabase client and household code. `src/staples.js`: the common pantry items used for autocomplete.
 - `src/CookMode.jsx`: full-screen step-by-step view (keeps the screen awake, timer buttons for times found in steps,
