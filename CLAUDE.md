@@ -23,7 +23,7 @@ Netlify auto-deploys from `main`.
   - `parse-receipt.js`: receipt photo to pantry items, plus a suggested `match` to an existing pantry name
   - `pantry-duplicates.js`: groups pantry rows that are the same item under different names
   - `estimate-cost.js`: rough grocery cost estimate
-- `package-lock.json` is out of sync (missing `vite-plugin-pwa`), so `npm ci` fails. Use `npm install`.
+- Install with `npm ci`. If you add or change a dependency, commit the updated `package-lock.json` with it.
 
 ## Data
 - Saved as one `state` object: in Supabase table `meal_planner` (row keyed by the shared **household code**), or in
