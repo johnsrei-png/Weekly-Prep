@@ -1,10 +1,11 @@
-// Netlify serverless function: find food photos for recipes on Pexels.
+// Netlify serverless function: find food photos for recipes on Unsplash or Pexels.
 // Claude turns each recipe into a short search phrase describing the finished
 // dish (e.g. "Fajita Turkey Egg Bites" -> "egg bites"), then Pexels is searched.
 // Input:  { recipes: [{ id, name, ingredients: ["eggs", ...] }], offset?: number }
-// Output: { configured: true, photos: { [id]: { url, thumb, by, link } | null } }
-//         or { configured: false } when PEXELS_API_KEY isn't set yet.
-// Set PEXELS_API_KEY (free at pexels.com/api) and ANTHROPIC_API_KEY in Netlify.
+// Output: { configured: true, photos: { [id]: { url, thumb, by, link, site } | null } }
+//         or { configured: false } when no photo key is set yet.
+// Set UNSPLASH_ACCESS_KEY (free at unsplash.com/developers) or PEXELS_API_KEY
+// (pexels.com/api), plus ANTHROPIC_API_KEY, in Netlify. Unsplash is used if both are set.
 
 import { guard } from "../lib/guard.js";
 
@@ -13,8 +14,9 @@ const MODEL = "claude-sonnet-5";
 export default async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
+  const unsplashKey = process.env.UNSPLASH_ACCESS_KEY;
   const pexelsKey = process.env.PEXELS_API_KEY;
-  if (!pexelsKey) return json({ configured: false });
+  if (!unsplashKey && !pexelsKey) return json({ configured: false });
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return json({ error: "Server missing ANTHROPIC_API_KEY" }, 500);
 
@@ -53,19 +55,13 @@ Respond with ONLY raw JSON (no markdown) mapping each id to its phrase: { "<id>"
     }
   } catch { /* fall back to recipe names below */ }
 
-  // 2) Search Pexels (one search per distinct phrase), give same-phrase recipes different photos.
+  // 2) Search the photo site (one search per distinct phrase); same-phrase recipes get different photos.
   const phraseFor = (r) => String(queries[r.id] || r.name).replace(/[^\w\s'-]/g, " ").trim().slice(0, 60) || r.name;
   const phrases = [...new Set(recipes.map(phraseFor))];
   const results = {};
   await Promise.all(phrases.map(async (q) => {
-    try {
-      const res = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(q + " food")}&per_page=30&orientation=landscape`, {
-        headers: { Authorization: pexelsKey },
-      });
-      results[q] = res.ok ? (await res.json()).photos || [] : [];
-    } catch {
-      results[q] = [];
-    }
+    try { results[q] = unsplashKey ? await searchUnsplash(q, unsplashKey) : await searchPexels(q, pexelsKey); }
+    catch { results[q] = []; }
   }));
 
   const used = {};
@@ -75,17 +71,37 @@ Respond with ONLY raw JSON (no markdown) mapping each id to its phrase: { "<id>"
     const list = results[q] || [];
     if (!list.length) { photos[r.id] = null; continue; }
     const n = used[q] = (used[q] ?? -1) + 1;          // next unused photo for this phrase
-    const p = list[(n + offset) % list.length];
-    photos[r.id] = {
-      url: p.src?.landscape || p.src?.large || p.src?.medium,
-      thumb: p.src?.small || p.src?.tiny || p.src?.medium,
-      by: p.photographer || "",
-      link: p.url || "https://www.pexels.com",
-      query: q,
-    };
+    const { track, ...photo } = list[(n + offset) % list.length];
+    photos[r.id] = { ...photo, query: q };
+    // Unsplash asks apps to report when a photo is used.
+    if (track) fetch(track, { headers: { Authorization: `Client-ID ${unsplashKey}` } }).catch(() => {});
   }
   return json({ configured: true, photos });
 };
+
+// Each search returns [{ url, thumb, by, link, site, track? }].
+async function searchUnsplash(q, key) {
+  const res = await fetch(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=30&orientation=landscape&content_filter=high`, {
+    headers: { Authorization: `Client-ID ${key}`, "Accept-Version": "v1" },
+  });
+  if (!res.ok) return [];
+  const utm = "utm_source=weeklyforkast&utm_medium=referral";
+  return ((await res.json()).results || []).map((p) => ({
+    url: p.urls?.regular, thumb: p.urls?.small || p.urls?.thumb,
+    by: p.user?.name || "", link: `${p.user?.links?.html || "https://unsplash.com"}?${utm}`,
+    site: "Unsplash", track: p.links?.download_location,
+  })).filter((p) => p.url);
+}
+async function searchPexels(q, key) {
+  const res = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(q + " food")}&per_page=30&orientation=landscape`, {
+    headers: { Authorization: key },
+  });
+  if (!res.ok) return [];
+  return ((await res.json()).photos || []).map((p) => ({
+    url: p.src?.landscape || p.src?.large, thumb: p.src?.small || p.src?.tiny,
+    by: p.photographer || "", link: p.url || "https://www.pexels.com", site: "Pexels",
+  })).filter((p) => p.url);
+}
 
 function parseJson(text) {
   const clean = String(text || "").replace(/```[a-z]*|```/gi, "").trim();

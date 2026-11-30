@@ -360,10 +360,10 @@ export default function MealPlanner() {
   }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, loaded, household]);
 
 
-  // ---- Automatic photos from Pexels (netlify/functions/recipe-photo.js) -------
-  // A recipe has a photo when photoSrc === "pexels": photo (wide), photoThumb, photoBy, photoLink.
-  // photoSrc "pexels" with photo "" means we looked and found nothing. Anything else gets looked up.
-  const applyPhoto = (x, ph, extra = {}) => ({ ...x, photoSrc: "pexels", photo: ph?.url || "", photoThumb: ph?.thumb || "", photoBy: ph?.by || "", photoLink: ph?.link || "", ...extra });
+  // ---- Automatic photos from Unsplash/Pexels (netlify/functions/recipe-photo.js) ----
+  // A recipe has a photo when photoSrc === "stock": photo (wide), photoThumb, photoBy, photoLink, photoSite.
+  // photoSrc "stock" with photo "" means we looked and found nothing. Anything else gets looked up.
+  const applyPhoto = (x, ph, extra = {}) => ({ ...x, photoSrc: "stock", photo: ph?.url || "", photoThumb: ph?.thumb || "", photoBy: ph?.by || "", photoLink: ph?.link || "", photoSite: ph?.site || "", ...extra });
   async function fetchPhotos(list, offset = 0) {
     const resp = await fetch("/.netlify/functions/recipe-photo", {
       method: "POST",
@@ -376,14 +376,14 @@ export default function MealPlanner() {
   }
   useEffect(() => {
     if (!loaded || photosOff.current) return;
-    const todo = recipes.filter((r) => r.photoSrc !== "pexels" && !photoBusy.current.has(r.id)).slice(0, 10);
+    const todo = recipes.filter((r) => r.photoSrc !== "stock" && !photoBusy.current.has(r.id)).slice(0, 10);
     if (!todo.length) return;
     todo.forEach((r) => photoBusy.current.add(r.id));
     (async () => {
       try {
         const data = await fetchPhotos(todo);
         if (!data.configured) { photosOff.current = true; return; }
-        setRecipes((prev) => prev.map((x) => (todo.some((t) => t.id === x.id) && x.photoSrc !== "pexels" ? applyPhoto(x, data.photos?.[x.id]) : x)));
+        setRecipes((prev) => prev.map((x) => (todo.some((t) => t.id === x.id) && x.photoSrc !== "stock" ? applyPhoto(x, data.photos?.[x.id]) : x)));
       } catch {
         photosOff.current = true;   // e.g. offline or daily limit: try again next time the app opens
       } finally {
@@ -397,7 +397,7 @@ export default function MealPlanner() {
     try {
       const offset = (r.photoTry || 0) + 1;
       const data = await fetchPhotos([r], offset);
-      if (!data.configured) { window.alert("Photos need a free Pexels key added in Netlify first."); return; }
+      if (!data.configured) { window.alert("Photos need a free Unsplash key added in Netlify first."); return; }
       update((x) => applyPhoto(x, data.photos?.[r.id], { photoTry: offset }));
     } catch (e) {
       window.alert("Couldn't get another photo: " + (e.message || e));
@@ -405,7 +405,7 @@ export default function MealPlanner() {
   }
   // A recipe's photo, or a soft placeholder when it has none.
   const recipePhoto = (r, { h = 160, w = "100%", radius = 0, icon = 28 } = {}) => (
-    r?.photoSrc === "pexels" && r.photo
+    r?.photoSrc === "stock" && r.photo
       ? <img src={h <= 80 && r.photoThumb ? r.photoThumb : r.photo} alt="" loading="lazy" style={{ width: w, height: h, objectFit: "cover", borderRadius: radius, display: "block", background: C.chip, flexShrink: 0 }} />
       : <div aria-hidden="true" style={{ width: w, height: h, borderRadius: radius, background: `linear-gradient(135deg, ${C.tint}, #F4EFE3)`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Utensils size={icon} color={C.sage} strokeWidth={1.6} /></div>
   );
@@ -3076,11 +3076,11 @@ export default function MealPlanner() {
               <div style={{ margin: isMobile ? "0 -18px 18px" : "0 -28px 20px", position: "relative" }}>
                 {recipePhoto(viewRecipe, { h: isMobile ? 220 : 260, radius: 0, icon: 44 })}
                 <div style={{ position: "absolute", left: 12, bottom: 12, display: "flex", gap: 6 }}>
-                  <button onClick={() => changePhoto(viewRecipe, "next")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>{viewRecipe.photoSrc === "pexels" && viewRecipe.photo ? "Try another photo" : "Find a photo"}</button>
-                  {viewRecipe.photoSrc === "pexels" && viewRecipe.photo && <button onClick={() => changePhoto(viewRecipe, "remove")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Remove photo</button>}
+                  <button onClick={() => changePhoto(viewRecipe, "next")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>{viewRecipe.photoSrc === "stock" && viewRecipe.photo ? "Try another photo" : "Find a photo"}</button>
+                  {viewRecipe.photoSrc === "stock" && viewRecipe.photo && <button onClick={() => changePhoto(viewRecipe, "remove")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Remove photo</button>}
                 </div>
-                {viewRecipe.photoSrc === "pexels" && viewRecipe.photo && viewRecipe.photoBy && (
-                  <a href={viewRecipe.photoLink} target="_blank" rel="noopener noreferrer" style={{ position: "absolute", right: 10, bottom: 12, fontSize: 11, color: "#fff", textShadow: "0 1px 3px rgba(0,0,0,.6)", textDecoration: "none" }}>Photo: {viewRecipe.photoBy} / Pexels</a>
+                {viewRecipe.photoSrc === "stock" && viewRecipe.photo && viewRecipe.photoBy && (
+                  <a href={viewRecipe.photoLink} target="_blank" rel="noopener noreferrer" style={{ position: "absolute", right: 10, bottom: 12, fontSize: 11, color: "#fff", textShadow: "0 1px 3px rgba(0,0,0,.6)", textDecoration: "none" }}>Photo: {viewRecipe.photoBy} / {viewRecipe.photoSite || "Unsplash"}</a>
                 )}
               </div>
             )}
