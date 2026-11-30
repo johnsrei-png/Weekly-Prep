@@ -22,11 +22,17 @@ Netlify auto-deploys from `main`.
 - **Recipe pictures** are illustrated tiles, not photos (stock photos rarely matched home recipes): `recipeArt(r)`
   picks an icon + colors from `ART` by dish words in the name (`ART_RULES`, dish type beats protein), then the
   main protein in the ingredients, then the meal type. `recipePhoto(r, {h, w, radius})` renders the tile.
-- `src/MealPlanner.jsx`: the main component (state and screens). Helpers live in their own files:
-  `src/lib/units.js` (unit conversion, formatting, `nameKey` loose name matching), `src/lib/art.js` (dish
-  illustrations), `src/lib/constants.js` (days, meals, aisles), `src/lib/seedRecipes.js`, `src/lib/images.js`
-  (shrink photos before upload), `src/theme.js` (colors `C`, fonts, small style helpers), `src/components/`.
-  `src/supabase.js`: the Supabase client and household code. `src/staples.js`: common pantry items for autocomplete.
+- **Code layout:**
+  - `src/MealPlanner.jsx`: the app shell (loading, top bar, current tab, pop-ups).
+  - `src/state/useKitchenState.jsx`: **all data and actions** (saved state, Mark cooked, Plan my week, chat,
+    receipts...). It returns one big object that `MealPlanner` shares through `src/state/KitchenContext.js`;
+    screens read what they need with `const { plan, cookMeal, ... } = useKitchen()`.
+  - `src/tabs/`: `PlanTab`, `GroceryTab`, `RecipesTab`, `PantryTab`. `src/components/`: `TopBar`, `BottomNav`,
+    `RecipeModal`, `CookedNote`, `CookModeHost`, `ShoppingMode`, `HouseholdSetup`, `Empty`.
+  - `src/lib/`: pure helpers: `units.js` (conversion, formatting, `nameKey`), `art.js` (dish illustrations),
+    `constants.js`, `seedRecipes.js`, `images.js`. `src/theme.js`: colors `C`, fonts, small style helpers.
+  - `src/supabase.js`: Supabase client and household code. `src/staples.js`: common pantry items for autocomplete.
+  - New data or actions go in `useKitchenState` and must be added to its returned object.
 - `src/CookMode.jsx`: full-screen step-by-step view (keeps the screen awake, timer buttons for times found in steps,
   beep/vibrate). Used by the recipe popup's Cook mode button and by the saved prep plan.
 - `netlify/functions/*.js`: serverless functions that call the Anthropic API (`ANTHROPIC_API_KEY` env var, model
@@ -43,6 +49,7 @@ Netlify auto-deploys from `main`.
 - Install with `npm ci`. If you add or change a dependency, commit the updated `package-lock.json` with it.
 
 ## Tests
+- `npm run lint`: catches names used but never defined (e.g. a missing import). Part of `test:all`.
 - `npm test`: unit tests (Vitest) in `tests/unit/`: helper logic and the Netlify functions with Claude/Supabase faked.
 - `npm run test:e2e`: browser tests (Playwright) in `tests/e2e/`, on a phone and a desktop screen. The config builds
   the app twice: local mode on :4173, and household mode on :4174 against a fake Supabase (requests intercepted).
