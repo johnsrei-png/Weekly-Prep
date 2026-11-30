@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { guard } from "../../netlify/lib/guard.js";
 
-const site = "https://weeklyforkast.netlify.app";
+const site = "https://weeklyforkast.com";
 const req = (body, headers = {}) => new Request(`${site}/.netlify/functions/x`, { method: "POST", headers: { origin: site, "x-household": "maple-otter-k7q2xm", ...headers }, body: JSON.stringify(body || {}) });
 const claudeSays = (text) => new Response(JSON.stringify({ content: [{ type: "text", text }] }));
 
