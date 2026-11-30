@@ -23,6 +23,9 @@
 [functions."estimate-cost"]
   timeout = 26
 
+[functions."plan-week"]
+  timeout = 26
+
 [[redirects]]
   from = "/*"
   to = "/index.html"
