@@ -212,8 +212,9 @@ function fileToCompressedBase64(file, maxDim = 1600, quality = 0.8) {
 export default function MealPlanner() {
   const [tab, setTab] = useState("plan");
   const [isMobile, setIsMobile] = useState(typeof window !== "undefined" && window.innerWidth < 640);
+  const [isWide, setIsWide] = useState(typeof window !== "undefined" && window.innerWidth >= 1100);   // big screens: multi-column layouts
   useEffect(() => {
-    const onResize = () => setIsMobile(window.innerWidth < 640);
+    const onResize = () => { setIsMobile(window.innerWidth < 640); setIsWide(window.innerWidth >= 1100); };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -1924,7 +1925,7 @@ export default function MealPlanner() {
     <div style={{ background: C.bg, minHeight: "100vh", color: C.ink, fontFamily: uiFont }}>
       {/* Top bar */}
       <div style={{ position: "sticky", top: 0, zIndex: 35, background: "rgba(255,255,255,.92)", backdropFilter: "saturate(180%) blur(12px)", WebkitBackdropFilter: "saturate(180%) blur(12px)", borderBottom: `1px solid ${C.line}`, paddingTop: "env(safe-area-inset-top)" }}>
-        <div style={{ maxWidth: 960, margin: "0 auto", padding: isMobile ? "10px 16px" : "0 24px", display: "flex", alignItems: "center", gap: isMobile ? 10 : 28 }}>
+        <div style={{ maxWidth: isWide ? "none" : 960, margin: "0 auto", padding: isMobile ? "10px 16px" : isWide ? "0 40px" : "0 24px", display: "flex", alignItems: "center", gap: isMobile ? 10 : 28 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 9, flexShrink: 0 }}>
             <div style={{ background: C.cta, borderRadius: 999, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center" }}><Utensils size={16} color={C.ctaInk} strokeWidth={2.5} /></div>
             <span style={{ fontFamily: displayFont, fontSize: 23, letterSpacing: "-0.01em", lineHeight: 1 }}>Weekly<span style={{ color: C.sage }}>Forkast</span></span>
@@ -1982,7 +1983,7 @@ export default function MealPlanner() {
         </div>
       </div>
 
-      <div style={{ maxWidth: 960, margin: "0 auto", padding: isMobile ? "16px 16px calc(96px + env(safe-area-inset-bottom))" : "28px 24px 64px" }}>
+      <div style={{ maxWidth: isWide ? "none" : 960, margin: "0 auto", padding: isMobile ? "16px 16px calc(96px + env(safe-area-inset-bottom))" : isWide ? "32px 40px 72px" : "28px 24px 64px" }}>
         {/* Low-stock notice (tap to open the pantry) */}
         {lowStock.length > 0 && (
           <button onClick={() => setTab("inventory")} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, background: C.warnBg, border: "none", borderRadius: 12, padding: "11px 14px", marginBottom: isMobile ? 16 : 22, fontSize: 14, color: C.ink, cursor: "pointer", textAlign: "left" }}>
@@ -2405,7 +2406,7 @@ export default function MealPlanner() {
               </div>
             )}
 
-            <div style={{ display: "grid", gap: 12 }}>
+            <div style={{ display: "grid", gap: isWide ? 18 : 12, gridTemplateColumns: isWide ? "repeat(auto-fill, minmax(560px, 1fr))" : "1fr", alignItems: "start" }}>
               {DAYS.map((day, di) => {
                 const monday = new Date(); monday.setHours(0, 0, 0, 0);
                 monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (activeWeek === "next" ? 7 : 0));
@@ -2680,7 +2681,7 @@ export default function MealPlanner() {
                           )}
                         </div>
                         {inCat.length > 0 ? (
-                          <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2, minmax(0, 1fr))" : "repeat(auto-fill, minmax(210px, 1fr))", gap: isMobile ? 10 : 16 }}>{inCat.map(renderRecipeCard)}</div>
+                          <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2, minmax(0, 1fr))" : `repeat(auto-fill, minmax(${isWide ? 240 : 210}px, 1fr))`, gap: isMobile ? 10 : 16 }}>{inCat.map(renderRecipeCard)}</div>
                         ) : (
                           <div style={{ fontSize: 14, color: C.sub }}>Nothing here yet. Tap the folder icon on a recipe to add it.</div>
                         )}
@@ -2692,7 +2693,7 @@ export default function MealPlanner() {
                   {uncategorized.length > 0 && (
                     <div>
                       <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 10 }}><h2 style={{ margin: 0, fontSize: isMobile ? 24 : 28, lineHeight: 1.1 }}>{uncategorized.length === savedRecipes.length ? "All recipes" : "Everything else"}</h2><span style={{ fontSize: 14, color: C.sub }}>{uncategorized.length}</span></div>
-                      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2, minmax(0, 1fr))" : "repeat(auto-fill, minmax(210px, 1fr))", gap: isMobile ? 10 : 16 }}>{uncategorized.map(renderRecipeCard)}</div>
+                      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2, minmax(0, 1fr))" : `repeat(auto-fill, minmax(${isWide ? 240 : 210}px, 1fr))`, gap: isMobile ? 10 : 16 }}>{uncategorized.map(renderRecipeCard)}</div>
                     </div>
                   )}
                   {/* Add a new category */}
@@ -2758,6 +2759,7 @@ export default function MealPlanner() {
                     <button onClick={() => setGMergeFrom(null)} style={{ background: "none", border: "none", color: C.sub, fontSize: 13, cursor: "pointer", textDecoration: "underline" }}>cancel</button>
                   </div>
                 )}
+                <div style={isWide ? { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(400px, 1fr))", gap: "0 24px", alignItems: "start" } : undefined}>
                 {CAT_ORDER.map((cat) => {
                   const arr = groceryList[cat];
                   if (!arr?.length) return null;
@@ -2802,6 +2804,7 @@ export default function MealPlanner() {
                     </div>
                   );
                 })}
+                </div>
               </>
             )}
 
@@ -2863,6 +2866,8 @@ export default function MealPlanner() {
               </label>
             </div>
 
+            <div style={isWide ? { display: "grid", gridTemplateColumns: "400px minmax(0, 1fr)", gap: 32, alignItems: "start" } : undefined}>
+            <div style={isWide ? { position: "sticky", top: 84 } : undefined}>
             {/* Receipt review (only while there's something to review) */}
             <div style={receiptItems || receiptError ? { background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", padding: isMobile ? 14 : 18, marginBottom: 18 } : { display: "none" }}>
               {receiptItems && <div style={{ fontFamily: displayFont, fontSize: 24, lineHeight: 1.1, marginBottom: 4 }}>From your receipt</div>}
@@ -2917,7 +2922,7 @@ export default function MealPlanner() {
 
             <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>Add an item</div>
             <div style={{ display: "flex", gap: 8, marginBottom: 24, flexWrap: "wrap", alignItems: "center" }}>
-              <div style={{ position: "relative", flex: isMobile ? "1 1 100%" : "2 1 150px" }}>
+              <div style={{ position: "relative", flex: isMobile || isWide ? "1 1 100%" : "2 1 150px" }}>
                 <input
                   placeholder="Item (e.g. olive oil)"
                   value={newInv.item}
@@ -2940,14 +2945,16 @@ export default function MealPlanner() {
                   </div>
                 )}
               </div>
-              <input placeholder="Qty" value={newInv.qty} onChange={(e) => setNewInv({ ...newInv, qty: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addInventory()} style={inp(C, isMobile ? "1 1 60px" : "0 1 60px")} />
-              <select value={newInv.unit} onChange={(e) => setNewInv({ ...newInv, unit: e.target.value })} style={inp(C, isMobile ? "1 1 80px" : "0 1 90px")}>
+              <input placeholder="Qty" value={newInv.qty} onChange={(e) => setNewInv({ ...newInv, qty: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addInventory()} style={inp(C, isMobile || isWide ? "1 1 60px" : "0 1 60px")} />
+              <select value={newInv.unit} onChange={(e) => setNewInv({ ...newInv, unit: e.target.value })} style={inp(C, isMobile || isWide ? "1 1 80px" : "0 1 90px")}>
                 {["oz", "lb", "g", "kg", "cup", "tbsp", "tsp", "can", "clove", "bunch", "head", "pint", "bag", "scoop", "each"].map((u) => <option key={u} value={u === "each" ? "" : u}>{u}</option>)}
               </select>
-              <input placeholder="Low at" value={newInv.lowAt} onChange={(e) => setNewInv({ ...newInv, lowAt: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addInventory()} style={inp(C, isMobile ? "1 1 70px" : "0 1 70px")} title="Warn when quantity drops to this" />
-              <button onClick={addInventory} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "12px 20px", background: C.ink, color: "#fff", border: "none", borderRadius: 999, cursor: "pointer", fontSize: 14.5, fontWeight: 700, flex: isMobile ? "1 1 100%" : "0 0 auto" }}><Plus size={16} /> Add</button>
+              <input placeholder="Low at" value={newInv.lowAt} onChange={(e) => setNewInv({ ...newInv, lowAt: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addInventory()} style={inp(C, isMobile || isWide ? "1 1 70px" : "0 1 70px")} title="Warn when quantity drops to this" />
+              <button onClick={addInventory} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "12px 20px", background: C.ink, color: "#fff", border: "none", borderRadius: 999, cursor: "pointer", fontSize: 14.5, fontWeight: 700, flex: isMobile || isWide ? "1 1 100%" : "0 0 auto" }}><Plus size={16} /> Add</button>
             </div>
 
+            </div>
+            <div>
             {inventory.length === 0 ? (
               <Empty C={C} icon={Package} title="Your pantry is empty." sub="Add staples like oil, rice, or spices you keep on hand." />
             ) : (
@@ -3056,6 +3063,8 @@ export default function MealPlanner() {
                 })()}
               </>
             )}
+            </div>
+            </div>
           </div>
         )}
       </div>
