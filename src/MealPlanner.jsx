@@ -75,41 +75,6 @@ function toBase(qty, unit) {
 }
 function norm(s) { return (s || "").trim().toLowerCase(); }
 
-// ---- Automatic recipe photos (TheMealDB's free API, no key needed) ----------
-// Tries the recipe's words from the end (dish words like "taco", "salad" usually come
-// last), then its main ingredient. Returns an image URL, "" if nothing fits, or null
-// if the lookup failed (so it can be retried later). `offset` picks a different match.
-const PHOTO_SKIP = new Set(["with", "and", "the", "a", "of", "in", "on", "easy", "quick", "simple", "healthy", "best", "homemade", "style", "bowls", "bowl", "skillet", "sheet", "pan", "one", "pot", "meal", "prep", "minute", "minutes", "slow", "cooker", "crockpot", "instant", "baked", "roasted", "grilled", "my", "mom's", "classic", "high", "protein", "low", "carb", "free"]);
-async function findRecipePhoto(r, offset = 0) {
-  const api = "https://www.themealdb.com/api/json/v1/1/";
-  const get = async (q) => {
-    try {
-      const res = await fetch(api + q);
-      if (!res.ok) return null;
-      return (await res.json()).meals || [];
-    } catch { return null; }
-  };
-  const seed = [...String(r.id || r.name)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) + offset;
-  const pick = (meals) => meals[seed % meals.length].strMealThumb;
-  let failed = false;
-  const name = String(r.name || "").toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
-  const exact = await get("search.php?s=" + encodeURIComponent(name));
-  if (exact === null) failed = true;
-  else if (exact.length && offset === 0) return exact[0].strMealThumb;
-  const words = name.split(/\s+/).filter((w) => w.length > 2 && !PHOTO_SKIP.has(w)).reverse();
-  for (const w of words) {
-    const hits = await get("search.php?s=" + encodeURIComponent(w));
-    if (hits === null) { failed = true; continue; }
-    if (hits.length) return pick(hits);
-  }
-  const main = (r.ingredients || []).find((i) => i.cat === "meat") || (r.ingredients || []).find((i) => i.cat === "produce") || (r.ingredients || [])[0];
-  if (main?.item) {
-    const hits = await get("filter.php?i=" + encodeURIComponent(String(main.item).toLowerCase().trim().replace(/\s+/g, "_")));
-    if (hits === null) failed = true;
-    else if (hits.length) return pick(hits);
-  }
-  return failed ? null : "";
-}
 // Looser key for spotting the same pantry item under a slightly different name:
 // ignores case, punctuation, word order, simple plurals and filler words.
 const NAME_FILLER = new Set(["organic", "fresh", "large", "small", "medium", "whole", "the", "of", "a", "an"]);
@@ -310,6 +275,7 @@ export default function MealPlanner() {
   const [cook, setCook] = useState(null);               // open cook mode: {title, steps, ingredients, prep?}
   const [chatOpen, setChatOpen] = useState(false);      // chat assistant panel
   const photoBusy = useRef(new Set());                  // recipe ids being looked up right now
+  const photosOff = useRef(false);                      // true when Pexels isn't set up yet (skip lookups this session)
   const [shopMode, setShopMode] = useState(false);      // full-screen in-store shopping view
   const [shopChecked, setShopChecked] = useState({});   // checked state within shopping mode
 
@@ -394,33 +360,53 @@ export default function MealPlanner() {
   }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, loaded, household]);
 
 
-  // ---- Automatic photos: fill in recipes that haven't been looked up yet -----
-  // recipe.photo: URL = found, "" = looked but nothing fit, undefined = not looked up yet.
+  // ---- Automatic photos from Pexels (netlify/functions/recipe-photo.js) -------
+  // A recipe has a photo when photoSrc === "pexels": photo (wide), photoThumb, photoBy, photoLink.
+  // photoSrc "pexels" with photo "" means we looked and found nothing. Anything else gets looked up.
+  const applyPhoto = (x, ph, extra = {}) => ({ ...x, photoSrc: "pexels", photo: ph?.url || "", photoThumb: ph?.thumb || "", photoBy: ph?.by || "", photoLink: ph?.link || "", ...extra });
+  async function fetchPhotos(list, offset = 0) {
+    const resp = await fetch("/.netlify/functions/recipe-photo", {
+      method: "POST",
+      headers: fnHeaders(),
+      body: JSON.stringify({ offset, recipes: list.map((r) => ({ id: r.id, name: r.name, ingredients: (r.ingredients || []).map((i) => i.item) })) }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || "Photo lookup failed");
+    return data;
+  }
   useEffect(() => {
-    if (!loaded) return;
-    const todo = recipes.filter((r) => r.photo === undefined && !photoBusy.current.has(r.id)).slice(0, 8);
+    if (!loaded || photosOff.current) return;
+    const todo = recipes.filter((r) => r.photoSrc !== "pexels" && !photoBusy.current.has(r.id)).slice(0, 10);
     if (!todo.length) return;
     todo.forEach((r) => photoBusy.current.add(r.id));
     (async () => {
-      for (const r of todo) {
-        const url = await findRecipePhoto(r);
-        if (url !== null) setRecipes((prev) => prev.map((x) => (x.id === r.id && x.photo === undefined ? { ...x, photo: url } : x)));
-        photoBusy.current.delete(r.id);
+      try {
+        const data = await fetchPhotos(todo);
+        if (!data.configured) { photosOff.current = true; return; }
+        setRecipes((prev) => prev.map((x) => (todo.some((t) => t.id === x.id) && x.photoSrc !== "pexels" ? applyPhoto(x, data.photos?.[x.id]) : x)));
+      } catch {
+        photosOff.current = true;   // e.g. offline or daily limit: try again next time the app opens
+      } finally {
+        todo.forEach((r) => photoBusy.current.delete(r.id));
       }
     })();
   }, [recipes, loaded]);
   async function changePhoto(r, mode) {
-    if (mode === "remove") { setRecipes((prev) => prev.map((x) => (x.id === r.id ? { ...x, photo: "" } : x))); setViewRecipe((v) => (v && v.id === r.id ? { ...v, photo: "" } : v)); return; }
-    const offset = (r.photoTry || 0) + 1;
-    const url = await findRecipePhoto(r, offset);
-    if (url === null) { window.alert("Couldn't reach the photo library. Try again in a moment."); return; }
-    setRecipes((prev) => prev.map((x) => (x.id === r.id ? { ...x, photo: url, photoTry: offset } : x)));
-    setViewRecipe((v) => (v && v.id === r.id ? { ...v, photo: url, photoTry: offset } : v));
+    const update = (fn) => { setRecipes((prev) => prev.map((x) => (x.id === r.id ? fn(x) : x))); setViewRecipe((v) => (v && v.id === r.id ? fn(v) : v)); };
+    if (mode === "remove") { update((x) => applyPhoto(x, null)); return; }
+    try {
+      const offset = (r.photoTry || 0) + 1;
+      const data = await fetchPhotos([r], offset);
+      if (!data.configured) { window.alert("Photos need a free Pexels key added in Netlify first."); return; }
+      update((x) => applyPhoto(x, data.photos?.[r.id], { photoTry: offset }));
+    } catch (e) {
+      window.alert("Couldn't get another photo: " + (e.message || e));
+    }
   }
   // A recipe's photo, or a soft placeholder when it has none.
   const recipePhoto = (r, { h = 160, w = "100%", radius = 0, icon = 28 } = {}) => (
-    r?.photo
-      ? <img src={r.photo.endsWith(".jpg") || r.photo.endsWith(".png") ? `${r.photo}/medium` : r.photo} alt="" loading="lazy" style={{ width: w, height: h, objectFit: "cover", borderRadius: radius, display: "block", background: C.chip, flexShrink: 0 }} onError={(e) => { e.currentTarget.src = r.photo; }} />
+    r?.photoSrc === "pexels" && r.photo
+      ? <img src={h <= 80 && r.photoThumb ? r.photoThumb : r.photo} alt="" loading="lazy" style={{ width: w, height: h, objectFit: "cover", borderRadius: radius, display: "block", background: C.chip, flexShrink: 0 }} />
       : <div aria-hidden="true" style={{ width: w, height: h, borderRadius: radius, background: `linear-gradient(135deg, ${C.tint}, #F4EFE3)`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Utensils size={icon} color={C.sage} strokeWidth={1.6} /></div>
   );
 
@@ -3090,9 +3076,12 @@ export default function MealPlanner() {
               <div style={{ margin: isMobile ? "0 -18px 18px" : "0 -28px 20px", position: "relative" }}>
                 {recipePhoto(viewRecipe, { h: isMobile ? 220 : 260, radius: 0, icon: 44 })}
                 <div style={{ position: "absolute", left: 12, bottom: 12, display: "flex", gap: 6 }}>
-                  <button onClick={() => changePhoto(viewRecipe, "next")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>{viewRecipe.photo ? "Try another photo" : "Find a photo"}</button>
-                  {viewRecipe.photo && <button onClick={() => changePhoto(viewRecipe, "remove")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Remove photo</button>}
+                  <button onClick={() => changePhoto(viewRecipe, "next")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>{viewRecipe.photoSrc === "pexels" && viewRecipe.photo ? "Try another photo" : "Find a photo"}</button>
+                  {viewRecipe.photoSrc === "pexels" && viewRecipe.photo && <button onClick={() => changePhoto(viewRecipe, "remove")} style={{ padding: "6px 12px", borderRadius: 999, border: "none", background: "rgba(255,255,255,.92)", color: C.ink, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>Remove photo</button>}
                 </div>
+                {viewRecipe.photoSrc === "pexels" && viewRecipe.photo && viewRecipe.photoBy && (
+                  <a href={viewRecipe.photoLink} target="_blank" rel="noopener noreferrer" style={{ position: "absolute", right: 10, bottom: 12, fontSize: 11, color: "#fff", textShadow: "0 1px 3px rgba(0,0,0,.6)", textDecoration: "none" }}>Photo: {viewRecipe.photoBy} / Pexels</a>
+                )}
               </div>
             )}
             {editing && <div style={{ height: isMobile ? 18 : 26 }} />}

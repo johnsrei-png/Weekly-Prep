@@ -29,6 +29,9 @@
 [functions."prep-plan"]
   timeout = 26
 
+[functions."recipe-photo"]
+  timeout = 26
+
 [[redirects]]
   from = "/*"
   to = "/index.html"
