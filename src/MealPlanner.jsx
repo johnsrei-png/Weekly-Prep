@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus } from "lucide-react";
+import { Calendar, ShoppingCart, Package, Plus, X, Check, Download, RefreshCw, Trash2, Utensils, Sparkles, Minus, AlertTriangle, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Home, Archive, Camera, Bookmark, DollarSign, GitMerge, Search, Star, Pencil, FolderPlus, ClipboardList, ChefHat, Clock } from "lucide-react";
+import CookMode from "./CookMode.jsx";
 import { supabase, getHousehold, setHousehold, clearHousehold, normalizeCode, suggestCode, isWeakCode, loadHousehold, saveHousehold, moveHousehold } from "./supabase.js";
 import { STAPLES, STAPLE_INDEX } from "./staples.js";
 
@@ -263,6 +264,13 @@ export default function MealPlanner() {
   const [planError, setPlanError] = useState("");
   const [planResult, setPlanResult] = useState(null); // {summary, shared, pantryUsed, filled, missed}
   const [planUndo, setPlanUndo] = useState(null);     // {week, plan, recipeIds} snapshot for Undo
+  // ---- Prep plan + cook mode ----
+  const [prepOpen, setPrepOpen] = useState(false);
+  const [prepPick, setPrepPick] = useState([]);         // recipe ids chosen for the prep plan
+  const [prepBusy, setPrepBusy] = useState(false);
+  const [prepError, setPrepError] = useState("");
+  const [prepPlan, setPrepPlan] = useState(null);       // saved: {week, created, names, summary, total_minutes, equipment, steps, storage, done}
+  const [cook, setCook] = useState(null);               // open cook mode: {title, steps, ingredients, prep?}
   const [shopMode, setShopMode] = useState(false);      // full-screen in-store shopping view
   const [shopChecked, setShopChecked] = useState({});   // checked state within shopping mode
 
@@ -300,6 +308,7 @@ export default function MealPlanner() {
     setRecipeCatMap(s.recipeCatMap || {});
     setGroceryMerges(s.groceryMerges || {});
     setNotDupes(s.notDupes || []);
+    setPrepPlan(s.prepPlan || null);
   }
 
   // Which household the state on screen was loaded from. Saving is only allowed
@@ -336,15 +345,89 @@ export default function MealPlanner() {
   // ---- Persist on any change ----------------------------------------------
   useEffect(() => {
     if (!loaded) return;
-    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes };
+    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan };
     if (supabase) {
       if (!household || loadedFor.current !== household) return;
       saveHousehold(household, state).catch(() => {});
     } else {
       localStorage.setItem("wt_state", JSON.stringify(state));
     }
-  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, loaded, household]);
+  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, loaded, household]);
 
+
+  // ---- Prep plan + cook mode ---------------------------------------------
+  // Ingredient lines for a recipe, scaled to the current servings (same as the recipe popup).
+  const scaledIngredients = (r) => {
+    const scale = defaultServings / (r.servings || 1);
+    return (r.ingredients || []).map((ing) => `${fmtQty(ing.qty * scale)}${ing.unit ? " " + ing.unit : ""} ${ing.item}`);
+  };
+  // This week's distinct recipes, and whether every meal using each one is already cooked.
+  const weekRecipes = useMemo(() => {
+    const byId = {};
+    DAYS.forEach((day) => MEALS.forEach((m) => {
+      const e = plan[day]?.[m.id];
+      if (!e?.recipeId) return;
+      const r = recipes.find((x) => x.id === e.recipeId);
+      if (!r) return;
+      byId[r.id] ||= { recipe: r, allCooked: true };
+      if (!e.cooked) byId[r.id].allCooked = false;
+    }));
+    return Object.values(byId);
+  }, [plan, recipes]);
+
+  function togglePrepPanel() {
+    setPrepError("");
+    if (!prepOpen) setPrepPick(weekRecipes.filter((w) => !w.allCooked).map((w) => w.recipe.id));
+    setPrepOpen((o) => !o);
+  }
+  async function makePrepPlan() {
+    const chosen = weekRecipes.map((w) => w.recipe).filter((r) => prepPick.includes(r.id));
+    if (!chosen.length) { setPrepError("Pick at least one recipe."); return; }
+    setPrepBusy(true);
+    setPrepError("");
+    try {
+      const resp = await fetch("/.netlify/functions/prep-plan", {
+        method: "POST",
+        headers: fnHeaders(),
+        body: JSON.stringify({
+          recipes: chosen.map((r) => ({ name: r.name, servings: defaultServings, time: r.time, ingredients: scaledIngredients(r), steps: r.steps || [] })),
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.plan) throw new Error(data.error || "Couldn't make a prep plan");
+      setPrepPlan({ ...data.plan, week: activeWeek, created: Date.now(), names: chosen.map((r) => r.name), done: {} });
+      setPrepOpen(false);
+    } catch (e) {
+      setPrepError(String(e.message || e));
+    } finally {
+      setPrepBusy(false);
+    }
+  }
+  function togglePrepDone(k) {
+    setPrepPlan((p) => (p ? { ...p, done: { ...(p.done || {}), [k]: !p.done?.[k] } } : p));
+  }
+  const fmtAt = (min) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+  const fmtDur = (min) => (min >= 60 ? `${Math.floor(min / 60)} hr${min % 60 ? ` ${min % 60} min` : ""}` : `${min} min`);
+  function startPrepCookMode() {
+    if (!prepPlan) return;
+    setCook({
+      prep: true,
+      title: `Prep plan · ${prepPlan.names.length} recipe${prepPlan.names.length !== 1 ? "s" : ""}`,
+      steps: prepPlan.steps.map((st) => ({
+        title: st.title, text: st.text, timer: st.timer,
+        note: [st.at ? `About ${fmtAt(st.at)} in` : "Start here", st.recipes?.length ? st.recipes.join(", ") : ""].filter(Boolean).join(" · "),
+      })),
+      ingredients: prepPlan.equipment || [],
+      listLabel: "Equipment",
+      startAt: Math.max(0, prepPlan.steps.findIndex((_, k) => !prepPlan.done?.[k])),
+    });
+  }
+  function startRecipeCookMode(r) {
+    const steps = (r.steps || []).filter(Boolean).map((t) => ({ text: t }));
+    if (!steps.length) return;
+    setViewRecipe(null);
+    setCook({ title: r.name, steps, ingredients: scaledIngredients(r) });
+  }
 
   // ---- Plan my week: pantry-first, ingredient-sharing, favorites ----------
   const mealOf = (r) => {
@@ -678,7 +761,7 @@ export default function MealPlanner() {
     // 1) Flush current state to Supabase and wait for confirmation.
     try {
       if (supabase && household && loadedFor.current === household) {
-        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes };
+        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan };
         await saveHousehold(household, state);
       }
     } catch (e) {
@@ -1807,6 +1890,12 @@ export default function MealPlanner() {
               }}>
                 <Sparkles size={15} /> Plan my week
               </button>
+              <button onClick={togglePrepPanel} style={{
+                display: "flex", alignItems: "center", gap: 7, padding: "8px 14px", borderRadius: 10,
+                border: `1px solid ${C.sage}`, background: prepOpen ? C.sage : C.cream, color: prepOpen ? "#fff" : C.sageD, fontSize: 13, fontWeight: 700, cursor: "pointer",
+              }}>
+                <ClipboardList size={15} /> Prep plan
+              </button>
               <button onClick={() => setPrefsOpen((o) => !o)} style={{
                 display: "flex", alignItems: "center", gap: 7, padding: "8px 14px", borderRadius: 10,
                 border: `1px solid ${C.line}`, background: prefsOpen ? C.chip : C.cream, color: C.ink, fontSize: 13, fontWeight: 600, cursor: "pointer",
@@ -1961,6 +2050,86 @@ export default function MealPlanner() {
                 </div>
               </div>
             )}
+
+            {/* Prep plan: pick recipes */}
+            {prepOpen && (
+              <div style={{ background: C.cream, border: `1px solid ${C.sage}`, borderRadius: 14, padding: 18, marginBottom: 16, fontFamily: uiFont }}>
+                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Prep-day game plan</div>
+                <p style={{ margin: "0 0 12px", fontSize: 13, color: C.sub, lineHeight: 1.5 }}>
+                  Pick what you're cooking today. You'll get one schedule that starts the longest things first, does shared chopping once, and overlaps oven and stove time.
+                </p>
+                {weekRecipes.length === 0 ? (
+                  <div style={{ fontSize: 14, color: C.sub }}>Add some recipes to {activeWeek === "next" ? "next" : "this"} week first.</div>
+                ) : (
+                  <>
+                    <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
+                      {weekRecipes.map(({ recipe: r, allCooked }) => {
+                        const on = prepPick.includes(r.id);
+                        return (
+                          <button key={r.id} onClick={() => setPrepPick((prev) => (on ? prev.filter((x) => x !== r.id) : [...prev, r.id]))} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderRadius: 9, border: `1px solid ${on ? C.sage : C.line}`, background: on ? C.bg : "transparent", cursor: "pointer", textAlign: "left", color: C.ink, fontSize: 14 }}>
+                            <span style={{ width: 20, height: 20, borderRadius: 6, flexShrink: 0, border: `2px solid ${on ? C.sage : C.line}`, background: on ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{on && <Check size={13} color="#fff" />}</span>
+                            <span style={{ flex: 1 }}>{r.name}</span>
+                            <span style={{ fontSize: 12, color: C.sub }}>{allCooked ? "cooked" : `${r.time || "?"} min`}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {prepError && <div style={{ color: "#B4442E", fontSize: 13, marginBottom: 10 }}>{prepError}</div>}
+                    <button onClick={makePrepPlan} disabled={prepBusy || !prepPick.length} style={{ display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", background: prepBusy || !prepPick.length ? C.line : C.sage, color: prepBusy || !prepPick.length ? C.sub : "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: prepBusy || !prepPick.length ? "default" : "pointer" }}>
+                      <ClipboardList size={16} /> {prepBusy ? "Building your prep plan…" : `Make my prep plan (${prepPick.length})`}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Prep plan: saved schedule */}
+            {prepPlan && !prepOpen && (() => {
+              const doneCount = prepPlan.steps.filter((_, k) => prepPlan.done?.[k]).length;
+              return (
+                <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 14, padding: isMobile ? 14 : 18, marginBottom: 16, fontFamily: uiFont }}>
+                  <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, marginBottom: 6 }}>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 15, display: "flex", alignItems: "center", gap: 7 }}><ClipboardList size={16} color={C.sageD} /> Prep plan</div>
+                      <div style={{ fontSize: 12.5, color: C.sub, marginTop: 2, display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                        <Clock size={12} /> about {fmtDur(prepPlan.total_minutes || 0)} · {doneCount} of {prepPlan.steps.length} steps done
+                      </div>
+                    </div>
+                    <button onClick={() => { if (window.confirm("Clear this prep plan?")) setPrepPlan(null); }} title="Clear prep plan" style={{ background: "none", border: "none", color: C.sub, cursor: "pointer", display: "flex", padding: 4 }}><X size={17} /></button>
+                  </div>
+                  <div style={{ fontSize: 13, marginBottom: 8 }}><span style={{ color: C.sub }}>Cooking:</span> {prepPlan.names.join(", ")}</div>
+                  {prepPlan.summary && <div style={{ fontSize: 14, lineHeight: 1.5, marginBottom: 8 }}>{prepPlan.summary}</div>}
+                  {prepPlan.equipment?.length > 0 && <div style={{ fontSize: 13, marginBottom: 12 }}><span style={{ color: C.sub }}>Get out:</span> {prepPlan.equipment.join(", ")}</div>}
+                  <button onClick={startPrepCookMode} style={{ display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", background: C.sage, color: "#fff", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: "pointer", marginBottom: 12 }}>
+                    <ChefHat size={16} /> {doneCount ? "Continue in cook mode" : "Start cook mode"}
+                  </button>
+                  <div style={{ display: "grid", gap: 0, borderTop: `1px solid ${C.line}` }}>
+                    {prepPlan.steps.map((st, k) => {
+                      const d = !!prepPlan.done?.[k];
+                      return (
+                        <div key={k} style={{ display: "flex", gap: 10, padding: "10px 0", borderBottom: `1px solid ${C.line}`, opacity: d ? .55 : 1 }}>
+                          <button onClick={() => togglePrepDone(k)} aria-label={d ? "Mark not done" : "Mark done"} style={{ width: 22, height: 22, marginTop: 1, borderRadius: 6, flexShrink: 0, border: `2px solid ${d ? C.sage : C.line}`, background: d ? C.sage : "transparent", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>{d && <Check size={13} color="#fff" />}</button>
+                          <div style={{ width: 38, flexShrink: 0, fontSize: 12, color: C.sub, fontVariantNumeric: "tabular-nums", paddingTop: 3 }}>{fmtAt(st.at)}</div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: 14, fontWeight: 600, textDecoration: d ? "line-through" : "none" }}>{st.title}{st.timer ? <span style={{ fontWeight: 400, color: C.clay, fontSize: 12 }}> · ⏱ {fmtDur(st.timer)}</span> : null}</div>
+                            <div style={{ fontSize: 13.5, lineHeight: 1.5, color: C.ink }}>{st.text}</div>
+                            {st.recipes?.length > 0 && <div style={{ fontSize: 11.5, color: C.sageD, marginTop: 3 }}>{st.recipes.join(" · ")}</div>}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {prepPlan.storage?.length > 0 && (
+                    <details style={{ marginTop: 12 }}>
+                      <summary style={{ cursor: "pointer", fontSize: 13.5, fontWeight: 600, color: C.sageD }}>Storing & reheating</summary>
+                      <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
+                        {prepPlan.storage.map((x, k) => <div key={k} style={{ fontSize: 13, lineHeight: 1.5 }}><strong>{x.recipe}:</strong> {x.tip}</div>)}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Chat assistant */}
             <div style={{ background: C.cream, border: `1px solid ${C.line}`, borderRadius: 16, overflow: "hidden", marginBottom: 22, fontFamily: uiFont }}>
@@ -2811,6 +2980,11 @@ export default function MealPlanner() {
               {viewRecipe.time} min · scaled to {defaultServings} {defaultServings === 1 ? "serving" : "servings"}
               {scaled && <span style={{ color: C.clay }}> (recipe makes {baseServings})</span>}
             </p>
+            {viewRecipe.steps?.length > 0 && (
+              <button onClick={() => startRecipeCookMode(viewRecipe)} style={{ display: "flex", alignItems: "center", gap: 7, padding: "9px 15px", background: C.sage, color: "#fff", border: "none", borderRadius: 10, fontFamily: uiFont, fontSize: 14, fontWeight: 700, cursor: "pointer", marginBottom: 4 }}>
+                <ChefHat size={16} /> Cook mode
+              </button>
+            )}
             <h3 style={{ fontFamily: uiFont, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD }}>Ingredients</h3>
             <ul style={{ fontFamily: uiFont, fontSize: 14, lineHeight: 1.8, paddingLeft: 20 }}>
               {viewRecipe.ingredients.map((ing, i) => <li key={i}>{fmtQty(ing.qty * scale)}{ing.unit ? " " + ing.unit : ""} {ing.item}</li>)}
@@ -2829,6 +3003,20 @@ export default function MealPlanner() {
         </div>
         );
       })()}
+      {/* Cook mode — full-screen, one step at a time */}
+      {cook && (
+        <CookMode
+          C={C}
+          title={cook.title}
+          steps={cook.steps}
+          ingredients={cook.ingredients}
+          listLabel={cook.listLabel}
+          startAt={cook.startAt}
+          done={cook.prep ? prepPlan?.done || {} : undefined}
+          onToggleDone={cook.prep ? togglePrepDone : undefined}
+          onClose={() => setCook(null)}
+        />
+      )}
       {/* Shopping mode — full-screen in-store checklist */}
       {shopMode && (() => {
         const remaining = shoppingItems.filter((it) => !shopChecked[it.key]).length;

@@ -15,6 +15,8 @@ Netlify auto-deploys from `main`.
 - React 18 + Vite 5 + `vite-plugin-pwa`. Icons from `lucide-react`. Inline styles only, with colors from the `C` theme object.
 - `src/MealPlanner.jsx`: almost the whole app (~2,900 lines, one component holding all state and UI). `src/supabase.js`: the
   Supabase client and household code. `src/staples.js`: the common pantry items used for autocomplete.
+- `src/CookMode.jsx`: full-screen step-by-step view (keeps the screen awake, timer buttons for times found in steps,
+  beep/vibrate). Used by the recipe popup's Cook mode button and by the saved prep plan.
 - `netlify/functions/*.js`: serverless functions that call the Anthropic API (`ANTHROPIC_API_KEY` env var, model
   `claude-sonnet-5`). **Every new function needs a `timeout = 26` entry in `netlify.toml`** (Netlify's limit).
   **Every AI function must call `guard(req)` from `netlify/lib/guard.js` first** (same-site check, real household code
@@ -25,6 +27,7 @@ Netlify auto-deploys from `main`.
   - `parse-receipt.js`: receipt photo to pantry items, plus a suggested `match` to an existing pantry name
   - `pantry-duplicates.js`: groups pantry rows that are the same item under different names
   - `estimate-cost.js`: rough grocery cost estimate
+  - `prep-plan.js`: turns the week's chosen recipes into one ordered prep-day schedule plus storage tips
 - Install with `npm ci`. If you add or change a dependency, commit the updated `package-lock.json` with it.
 
 ## Data
@@ -41,7 +44,8 @@ Netlify auto-deploys from `main`.
   subtracts the pantry with unit conversion, and groups items by aisle.
 - Pantry rows: `{ item, qty, unit, lowAt }` (qty is stored as a string). Unit helpers: `toBase`, `addIntoPantryRow`,
   `unitsCompatible`, `nameKey` (loose name match: plurals, word order, filler words).
-- Also saved: recipes, ratings (1–5★), recipe categories, archives, extras, `groceryMerges`, `notDupes`.
+- Also saved: recipes, ratings (1–5★), recipe categories, archives, extras, `groceryMerges`, `notDupes`,
+  `prepPlan` (`{week, names, summary, total_minutes, equipment, steps:[{at,title,text,recipes,timer}], storage, done}`).
 
 ## Ideas not built yet
 - Busy-night tags (15 minutes or less / crockpot), "add purchased to pantry" from the checked grocery list, natural-language quick pantry entry.
