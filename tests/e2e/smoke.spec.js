@@ -46,3 +46,16 @@ test("next week is a separate plan", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Next week", exact: true })).toBeVisible();
   await expect(page.getByText("Nothing planned yet")).toBeVisible();
 });
+
+test("the week grid ends with a 'Week at a glance' tile (8 tiles, so rows come out even)", async ({ page }) => {
+  await openWithState(page, {
+    recipes: [RECIPES.tacos],
+    weeks: { this: { Monday: { dinner: { recipeId: "r2", servings: 4, cooked: true } }, Friday: { dinner: { out: "out", note: "" } } }, next: {} },
+  });
+  const tile = page.getByRole("region", { name: "Week wrap-up" });
+  await expect(tile).toContainText("1meal planned");
+  await expect(tile).toContainText("1eating out or takeout");
+  await expect(tile).toContainText("19open slots");
+  await tile.getByRole("button", { name: /Grocery list/ }).click();
+  await expect(page.getByRole("heading", { name: "Grocery list" })).toBeVisible();
+});

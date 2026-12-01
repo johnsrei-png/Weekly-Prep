@@ -1,7 +1,7 @@
 import React from "react";
 import { ShoppingCart, Plus, X, Check, RefreshCw, Trash2, Utensils, Sparkles, Minus, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Archive, Bookmark, ClipboardList, ChefHat, Clock, Store } from "lucide-react";
 import { DAYS, MEALS, DIETS } from "../lib/constants.js";
-import { C, uiFont, stepBtn, inp, prefLabel } from "../theme.js";
+import { C, uiFont, displayFont, stepBtn, inp, prefLabel } from "../theme.js";
 import { useKitchen } from "../state/KitchenContext.js";
 
 // Meal Plan tab: the week, Plan my week, prep plan, chat.
@@ -23,7 +23,7 @@ export default function PlanTab() {
     moveSlot, tapSlot, addSnack, toggleSnackBuy, removeSnack, OUT_KINDS,
     setSlotOut, clearSlot, savePrefs, recipeUsage, recipeColors, planIsEmpty,
     archiveWeek, reloadArchive, deleteArchive, saveRecipe, unsaveRecipe, cookMeal,
-    uncookRecipe,
+    uncookRecipe, totalNeeded,
   } = useKitchen();
   return (
 
@@ -439,7 +439,8 @@ export default function PlanTab() {
       </div>
     )}
 
-    <div style={{ display: "grid", gap: isWide ? 18 : 12, gridTemplateColumns: isWide ? "repeat(auto-fill, minmax(560px, 1fr))" : "1fr", alignItems: "start" }}>
+    {/* Days in an even grid: two columns on big screens, with a wrap-up tile in the 8th spot */}
+    <div style={{ display: "grid", gap: isWide ? 18 : 12, gridTemplateColumns: isWide ? "repeat(2, minmax(0, 1fr))" : "1fr", alignItems: isWide ? "stretch" : "start" }}>
       {DAYS.map((day, di) => {
         const monday = new Date(); monday.setHours(0, 0, 0, 0);
         monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (activeWeek === "next" ? 7 : 0));
@@ -634,28 +635,49 @@ export default function PlanTab() {
         </section>
         );
       })}
+
+      {/* Wrap-up tile: the week in numbers, the grocery list, and archiving */}
+      {(() => {
+        const slots = DAYS.flatMap((d) => MEALS.map((m) => plan[d]?.[m.id]).filter(Boolean));
+        const planned = slots.filter((x) => x.recipeId).length;
+        const cookedN = slots.filter((x) => x.cooked).length;
+        const outN = slots.filter((x) => x.out).length;
+        const open = DAYS.length * MEALS.length - slots.length;
+        const stat = (n, label) => (
+          <div style={{ background: C.bg, borderRadius: 14, padding: isMobile ? "12px 12px" : "14px 16px", minWidth: 0 }}>
+            <div style={{ fontFamily: displayFont, fontSize: isMobile ? 28 : 32, lineHeight: 1 }}>{n}</div>
+            <div style={{ fontSize: 13, color: C.sub, marginTop: 4 }}>{label}</div>
+          </div>
+        );
+        const outline = { display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", background: "transparent", color: C.ink, border: `1.5px solid ${C.ink}`, borderRadius: 999, cursor: "pointer", fontSize: 14, fontWeight: 700 };
+        return (
+          <section aria-label="Week wrap-up" style={{ background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", padding: isMobile ? 16 : 22, display: "flex", flexDirection: "column", gap: 16 }}>
+            <h2 style={{ margin: 0, fontSize: isMobile ? 24 : 26, lineHeight: 1.1 }}>Week at a glance</h2>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+              {stat(planned, `meal${planned !== 1 ? "s" : ""} planned`)}
+              {stat(cookedN, "cooked")}
+              {stat(outN, "eating out or takeout")}
+              {stat(open, `open slot${open !== 1 ? "s" : ""}`)}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: "auto" }}>
+              <button onClick={() => setTab("grocery")} style={outline}><ShoppingCart size={15} /> Grocery list{totalNeeded ? ` (${totalNeeded})` : ""}</button>
+              <button onClick={archiveWeek} disabled={planIsEmpty()} style={{ ...outline, opacity: planIsEmpty() ? .45 : 1, cursor: planIsEmpty() ? "default" : "pointer" }}>
+                <Archive size={15} /> Archive {activeWeek === "this" ? "this week" : "next week"}
+              </button>
+              {archives.length > 0 && (
+                <button onClick={() => setShowArchives((v) => !v)} style={{ ...outline, border: "none", padding: "10px 8px", textDecoration: "underline" }}>
+                  Past weeks ({archives.length})
+                  <ChevronDown size={15} style={{ transform: showArchives ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+                </button>
+              )}
+            </div>
+          </section>
+        );
+      })()}
     </div>
 
-    {/* Week archive controls */}
+    {/* Past weeks */}
     <div style={{ marginTop: 20, fontFamily: uiFont }}>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-        <button onClick={archiveWeek} disabled={planIsEmpty()} style={{
-          display: "flex", alignItems: "center", gap: 8, padding: "10px 18px", borderRadius: 10, border: "none",
-          background: C.cream, color: planIsEmpty() ? C.sub : C.ink, boxShadow: `inset 0 0 0 1px ${C.line}`, opacity: planIsEmpty() ? .6 : 1,
-          fontSize: 14, fontWeight: 600, cursor: planIsEmpty() ? "default" : "pointer",
-        }}>
-          <Archive size={16} /> Archive {activeWeek === "this" ? "this week" : "next week"}
-        </button>
-        {archives.length > 0 && (
-          <button onClick={() => setShowArchives((v) => !v)} style={{
-            display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", borderRadius: 10,
-            border: `1px solid ${C.line}`, background: showArchives ? C.chip : C.cream, color: C.ink, fontSize: 14, fontWeight: 600, cursor: "pointer",
-          }}>
-            <BookOpen size={15} /> Past weeks ({archives.length})
-            <ChevronDown size={15} style={{ transform: showArchives ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
-          </button>
-        )}
-      </div>
 
       {showArchives && archives.length > 0 && (
         <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
