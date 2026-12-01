@@ -84,6 +84,10 @@ address forwards there via `netlify.toml`). Supabase Site URL / Redirect URLs po
   the app stays on "Loading your kitchen" until the household's data has arrived.
 - **When adding a saved field**, update all three places: `applyState`, the persist `useEffect` (state object
   and dependency list), and `forceUpdate`.
+- **Meal Plan day tiles** (`PlanTab`): closed days show each meal as its `recipePhoto` tile (cooked check, out/takeout icon,
+  dashed + when empty); one day opens at a time (`openDay`, today by default). Every day is forced open while moving a
+  meal (`moving`/`dragDay`). Big screens use two columns plus a "Week at a glance" tile as the 8th. Tests open a day
+  with `openDay(page, "Monday")` from `tests/e2e/helpers.js`.
 - Plans: `weeks.this` / `weeks.next`, shaped `plan[day][breakfast|lunch|dinner] = { recipeId, servings, cooked?, used? }`,
   plus `plan[day].snacks`. A slot can instead be `{ out: "out" | "takeout", note }` (eating out / takeout, `OUT_KINDS`):
   no recipeId, so the grocery list, Mark cooked and the prep plan skip it; Plan my week never fills it; chat is told.
