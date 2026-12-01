@@ -64,10 +64,29 @@ export const leaveHousehold = (householdId) => rpc("wf_leave", { p_household: ho
 export const removeMember = (householdId, userId) => rpc("wf_remove_member", { p_household: householdId, p_user: userId });
 export const deleteMyAccount = () => rpc("wf_delete_account");
 
+// Kitchens carry a version number (supabase-sync.sql) so saves from two devices can't
+// overwrite each other. Before that SQL is run there's no version, and saving falls back
+// to a plain update.
+const missingColumn = (e) => /column .*version.* does not exist|42703/i.test(`${e?.code} ${e?.message}`);
+const missingFunction = (e) => /PGRST202|Could not find the function|404/i.test(`${e?.code} ${e?.message} ${e?.status}`);
 export async function loadKitchen(householdId) {
-  const { data, error } = await supabase.from("wf_households").select("state, name").eq("id", householdId).maybeSingle();
+  let { data, error } = await supabase.from("wf_households").select("state, name, version").eq("id", householdId).maybeSingle();
+  if (error && missingColumn(error)) ({ data, error } = await supabase.from("wf_households").select("state, name").eq("id", householdId).maybeSingle());
   if (error) throw error;
-  return data;   // null if it doesn't exist or you're not a member
+  return data && { ...data, version: data.version ?? null };   // null if it doesn't exist or you're not a member
+}
+export async function kitchenVersion(householdId) {
+  const { data, error } = await supabase.from("wf_households").select("version").eq("id", householdId).maybeSingle();
+  if (error) throw error;
+  return data ? data.version : null;
+}
+// Returns the new version, -1 if someone else saved first, or null when versions aren't set up.
+export async function saveKitchenVersioned(householdId, state, version) {
+  if (version == null) { await saveKitchen(householdId, state); return null; }
+  const { data, error } = await supabase.rpc("wf_save_kitchen", { p_household: householdId, p_state: state, p_version: version });
+  if (error && missingFunction(error)) { await saveKitchen(householdId, state); return null; }
+  if (error) throw error;
+  return data;
 }
 export async function saveKitchen(householdId, state) {
   const { error } = await supabase.from("wf_households").update({ state, updated_at: new Date().toISOString() }).eq("id", householdId);

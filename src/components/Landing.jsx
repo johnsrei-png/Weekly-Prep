@@ -106,7 +106,11 @@ export default function Landing({ onStart }) {
         <div style={{ ...wrap, display: "flex", flexDirection: phone ? "column" : "row", gap: 10, alignItems: phone ? "flex-start" : "center", justifyContent: "space-between", padding: `22px ${pad}px`, fontSize: 14, color: C.sub }}>
           <Logo size={20} />
           <div>Questions? <a href="mailto:hello@weeklyforkast.com" style={{ color: C.ink, fontWeight: 600 }}>hello@weeklyforkast.com</a></div>
-          <div>© {new Date().getFullYear()} WeeklyForkast</div>
+          <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+            <a href="/privacy" style={{ color: C.sub }}>Privacy</a>
+            <a href="/terms" style={{ color: C.sub }}>Terms</a>
+            <span>© {new Date().getFullYear()} WeeklyForkast</span>
+          </div>
         </div>
       </footer>
     </div>

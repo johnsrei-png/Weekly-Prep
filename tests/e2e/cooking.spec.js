@@ -68,8 +68,8 @@ test("a meal can be marked eating out / takeout, edited, moved and cleared", asy
   await page.getByRole("button", { name: "Save", exact: true }).click();
   expect((await savedState(page)).weeks.this.Monday.lunch.out).toBe("out");
 
-  await page.locator("section").first().getByRole("button", { name: "Move", exact: true }).click();
-  await page.locator("section").nth(1).getByText("Move here").nth(2).click();   // Tuesday dinner
+  await page.locator('section[aria-label="Monday"]').getByRole("button", { name: "Move", exact: true }).click();
+  await page.locator('section[aria-label="Tuesday"]').getByText("Move here").nth(2).click();   // Tuesday dinner
   st = await savedState(page);
   expect(st.weeks.this.Monday.lunch).toBeUndefined();
   expect(st.weeks.this.Tuesday.dinner).toEqual({ out: "out", note: "Chipotle" });

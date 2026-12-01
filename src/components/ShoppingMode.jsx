@@ -7,11 +7,11 @@ import { useKitchen } from "../state/KitchenContext.js";
 // Full-screen in-store shopping checklist.
 export default function ShoppingMode() {
   const {
-    shopMode, setShopMode, shopChecked, setShopChecked, shoppingItems,
+    shopMode, setShopMode, shopIsDone, shopToggle, shoppingItems,
   } = useKitchen();
   if (!shopMode) return null;
 
-  const remaining = shoppingItems.filter((it) => !shopChecked[it.key]).length;
+  const remaining = shoppingItems.filter((it) => !shopIsDone(it)).length;
   const groups = {};
   shoppingItems.forEach((it) => { (groups[it.group] ||= []).push(it); });
   const groupOrder = [...CAT_ORDER.map((c) => CAT_LABEL[c]), "Extras", "Restock"];
@@ -34,9 +34,9 @@ export default function ShoppingMode() {
             <h3 style={{ fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: C.sageD, marginBottom: 6 }}>{g}</h3>
             <div style={{ display: "grid", gap: 8 }}>
               {groups[g].map((it) => {
-                const done = shopChecked[it.key];
+                const done = shopIsDone(it);
                 return (
-                  <button key={it.key} onClick={() => setShopChecked((p) => ({ ...p, [it.key]: !p[it.key] }))} style={{
+                  <button key={it.key} onClick={() => shopToggle(it)} style={{
                     display: "flex", alignItems: "center", gap: 14, padding: "16px 16px", borderRadius: 12, cursor: "pointer", textAlign: "left", width: "100%",
                     border: `1px solid ${C.line}`, background: done ? "#F0EFE8" : C.cream,
                   }}>

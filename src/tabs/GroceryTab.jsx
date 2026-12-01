@@ -10,7 +10,7 @@ export default function GroceryTab() {
   const {
     isMobile, isWide, recipes, checked, gMergeFrom, setGMergeFrom,
     extras, extraInput, setExtraInput, costEstimate, costEstimating, costError,
-    setShopMode, setShopChecked, groceryList, totalNeeded, toggleCheck, addExtra,
+    setShopMode, groceryList, totalNeeded, toggleCheck, addExtra,
     toggleExtraDone, toggleExtraRecurring, removeExtra, takeOffItem, mergeGroceryInto, unmergeGrocery,
     mergedSources, estimateCost, exportList, shareList, pantryOnList, clearedCount, clearGroceryList, restoreGroceryList,
   } = useKitchen();
@@ -39,7 +39,7 @@ export default function GroceryTab() {
           const outline = { display: "flex", alignItems: "center", gap: 7, padding: "10px 16px", background: "transparent", color: C.ink, border: `1.5px solid ${C.ink}`, borderRadius: 999, cursor: "pointer", fontSize: 14, fontWeight: 700 };
           return (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 20 }}>
-              <button onClick={() => { setShopChecked({}); setShopMode(true); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "11px 20px", background: C.cta, color: C.ctaInk, border: "none", borderRadius: 999, cursor: "pointer", fontSize: 15, fontWeight: 800 }}>
+              <button onClick={() => setShopMode(true)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "11px 20px", background: C.cta, color: C.ctaInk, border: "none", borderRadius: 999, cursor: "pointer", fontSize: 15, fontWeight: 800 }}>
                 <ShoppingCart size={17} /> Start shopping
               </button>
               <button onClick={shareList} style={outline}><Send size={15} /> Text list</button>

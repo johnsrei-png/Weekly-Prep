@@ -194,3 +194,15 @@ test("delete account asks you to type DELETE, then signs you out", async ({ page
   await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();
   expect(db.accountDeleted).toBe(true);
 });
+
+test("privacy and terms pages open from the front page, signed out", async ({ page }) => {
+  await fakeSupabase(page);
+  await page.goto(SB_APP);
+  await page.getByRole("link", { name: "Privacy" }).click();
+  await expect(page.getByRole("heading", { name: "Privacy policy" })).toBeVisible();
+  await expect(page.getByText("We don't sell your information")).toBeVisible();
+  await page.getByRole("link", { name: "terms of use" }).click();
+  await expect(page.getByRole("heading", { name: "Terms of use" })).toBeVisible();
+  await page.getByRole("link", { name: "Back to the app" }).click();
+  await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();
+});

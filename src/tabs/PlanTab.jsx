@@ -3,6 +3,7 @@ import { ShoppingCart, Plus, X, Check, RefreshCw, Trash2, Utensils, Sparkles, Mi
 import { DAYS, MEALS, DIETS } from "../lib/constants.js";
 import { C, uiFont, displayFont, stepBtn, inp, prefLabel } from "../theme.js";
 import { useKitchen } from "../state/KitchenContext.js";
+import Welcome from "../components/Welcome.jsx";
 
 // Meal Plan tab: the week, Plan my week, prep plan, chat.
 export default function PlanTab() {
@@ -34,6 +35,8 @@ export default function PlanTab() {
   return (
 
   <div>
+    <Welcome />
+
     {/* Week hero: green panel with the week, counts and actions */}
     {(() => {
       const monday = new Date(); monday.setHours(0, 0, 0, 0);
@@ -148,6 +151,7 @@ export default function PlanTab() {
     )}
 
     {/* Plan my week panel */}
+    <div id="plan-my-week" style={{ scrollMarginTop: 80 }} />
     {planOpen && (() => {
       const slotCount = planSlots().length;
       const chip = (on) => ({

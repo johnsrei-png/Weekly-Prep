@@ -94,6 +94,9 @@ export default function HouseholdMenu() {
           <button onClick={signOutNow} style={{ ...rowBtn, width: "auto", padding: 4, fontWeight: 600 }}>Sign out</button>
           <button onClick={deleteAccountNow} style={{ ...rowBtn, width: "auto", padding: 4, color: C.danger }}>Delete account</button>
         </div>
+        <div style={{ textAlign: "center", fontSize: 12.5, color: C.sub, marginTop: 8 }}>
+          <a href="/privacy" style={{ color: C.sub }}>Privacy</a> · <a href="/terms" style={{ color: C.sub }}>Terms</a> · <a href="mailto:hello@weeklyforkast.com" style={{ color: C.sub }}>Contact</a>
+        </div>
       </div>
     </div>
   );

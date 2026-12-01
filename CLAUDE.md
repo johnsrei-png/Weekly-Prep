@@ -73,11 +73,21 @@ address forwards there via `netlify.toml`). Supabase Site URL / Redirect URLs po
   (`wf_my_households`, `wf_create_household`, `wf_claim_code` (brings a kitchen over from the old household-code table
   and deletes the old row), `wf_join`, `wf_invite_code`, `wf_new_invite`, `wf_members`, `wf_leave`, `wf_remove_member`,
   `wf_delete_account`, `wf_use_ai_member`). Client wrappers are in `src/supabase.js`.
+- `/privacy` and `/terms` render `Legal.jsx` for anyone (checked first in `MealPlanner`), linked from the front page footer,
+  the Create account form and the kitchen menu. `Welcome.jsx`: getting-started guide on the Meal Plan tab for new kitchens
+  (hidden once a meal is planned and the pantry has items, after archiving, or when dismissed: `prefs.welcomeDone`).
 - Screens: `Landing` (public front page shown to anyone signed out, with Sign in / Get started; only `?join=` invite
   links skip it) -> `SignIn` (sign in / create account / forgot) -> `Onboarding` (bring over / join / start) -> the app; `HouseholdMenu` in the top bar. A
   `?join=CODE` link is remembered through sign-in and joins automatically. The current household id is `household`;
   `fnHeaders()` sends `Authorization: Bearer <session token>` + `x-household: <id>` to the Netlify functions, and
   `guard()` checks membership with `wf_use_ai_member` as that person.
+- **Syncing between devices** (`supabase-sync.sql`): `wf_households.version` goes up on every state change (trigger).
+  The app saves through `wf_save_kitchen(id, state, version)`, which returns -1 if someone saved first; then
+  `pullAndMerge` fetches theirs and `merge3` (`src/lib/merge.js`: three-way merge, lists matched by `id` / pantry `item`,
+  this device wins on a true clash) combines both, and it saves again. `flushSave` serializes saves (300 ms debounce).
+  Every 8 s while visible (and on focus) the app checks `kitchenVersion` and pulls others' changes; `activeWeek` stays
+  per device. Without the SQL (no version column) it falls back to plain updates. Shopping mode uses the saved `checked`
+  (and extras' `done`), so checks show on every phone. Two-phone tests: `tests/e2e/sync.spec.js` (`fakeSupabase(page2, { db })`).
 - Local mode (no Supabase env vars) skips all of this and keeps data in `localStorage["wt_state"]`.
 - The old household-code table `meal_planner` (`supabase-security.sql`) is only used to bring kitchens over.
 - Saving only happens when `loadedFor.current === household`, so switching households can't overwrite another kitchen;

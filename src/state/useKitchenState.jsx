@@ -9,10 +9,11 @@ import { C } from "../theme.js";
 import {
   supabase, openedFromPasswordReset, signInWithPassword, createAccount, sendPasswordReset, setNewPassword, signOut, myHouseholds, createHousehold, claimOldCode, joinWithInvite,
   inviteCode as fetchInviteCode, newInviteCode, householdMembers, leaveHousehold as leaveHouseholdDb, removeMember,
-  deleteMyAccount, loadKitchen, saveKitchen, renameHousehold, rememberHousehold, rememberedHousehold,
+  deleteMyAccount, loadKitchen, kitchenVersion, saveKitchenVersioned, renameHousehold, rememberHousehold, rememberedHousehold,
   oldHouseholdCode, forgetOldHouseholdCode,
 } from "../supabase.js";
 import { STAPLES } from "../staples.js";
+import { merge3, same } from "../lib/merge.js";
 
 // All of the app's data and actions. MealPlanner calls this once and shares the
 // result with every screen through KitchenContext (screens use useKitchen()).
@@ -136,7 +137,7 @@ export function useKitchenState() {
   const [chatOpen, setChatOpen] = useState(false);      // chat assistant panel
   const [outEdit, setOutEdit] = useState(null);         // slot being marked out: {key, kind, note}
   const [shopMode, setShopMode] = useState(false);      // full-screen in-store shopping view
-  const [shopChecked, setShopChecked] = useState({});   // checked state within shopping mode
+  // Shopping mode uses the same saved checks as the grocery list, so they show on everyone's phone.
 
   // ---- Load state (Supabase keyed by household code, else localStorage) ----
   function migratePlan(oldPlan) {
@@ -180,6 +181,14 @@ export function useKitchenState() {
   // Which household the state on screen was loaded from. Saving is only allowed
   // when it matches, so switching codes can never write one kitchen over another.
   const loadedFor = useRef(null);
+  // Syncing with other devices (Supabase only). `synced` is the kitchen as last seen on the
+  // server (its version + state); `latest` is this device's current state.
+  const synced = useRef({ version: null, state: null });
+  const latest = useRef(null);
+  const saving = useRef(false);
+  const saveAgain = useRef(false);
+  const saveTimer = useRef(null);
+  const activeWeekRef = useRef("this");
 
   // Sign-in state: who's signed in (and stay updated as tokens refresh / people sign out).
   useEffect(() => {
@@ -240,6 +249,8 @@ export function useKitchenState() {
           setLoadError(String(e?.message || e || "Couldn't reach saved data"));
           return;
         }
+        synced.current = { version: row.version, state: row.state || {} };
+        latest.current = null;
         applyState(row.state || {});
         setHouseholdName(row.name || "Our kitchen");
         setMembers(null); setInvite("");
@@ -259,12 +270,70 @@ export function useKitchenState() {
     const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, groceryCleared };
     if (supabase) {
       if (!household || loadedFor.current !== household) return;
-      saveKitchen(household, state).catch(() => {});
+      latest.current = state;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(() => { flushSave().catch(() => {}); }, 300);
     } else {
       localStorage.setItem("wt_state", JSON.stringify(state));
     }
   }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, groceryCleared, loaded, household]);
 
+
+  useEffect(() => { activeWeekRef.current = activeWeek; }, [activeWeek]);
+
+  // Bring in someone else's saved kitchen: merge it with this device's unsaved changes.
+  async function pullAndMerge(hh) {
+    const remote = await loadKitchen(hh);
+    if (!remote || loadedFor.current !== hh) return;
+    const mine = latest.current || synced.current.state;
+    const merged = merge3(synced.current.state, mine, remote.state || {});
+    synced.current = { version: remote.version, state: remote.state || {} };
+    if (!same(merged, mine)) {
+      latest.current = merged;
+      applyState({ ...merged, activeWeek: activeWeekRef.current });   // which week you're looking at stays yours
+    }
+  }
+
+  // Save this device's changes. If someone else saved first, merge and try again.
+  async function flushSave() {
+    clearTimeout(saveTimer.current);
+    const hh = loadedFor.current;
+    if (!supabase || !hh) return;
+    if (saving.current) { saveAgain.current = true; return; }
+    saving.current = true;
+    try {
+      for (let tries = 0; tries < 5; tries++) {
+        const snap = latest.current;
+        if (!snap || same(snap, synced.current.state) || loadedFor.current !== hh) break;
+        const v = await saveKitchenVersioned(hh, snap, synced.current.version);
+        if (v === -1) { await pullAndMerge(hh); continue; }
+        synced.current = { version: v, state: snap };
+        break;
+      }
+    } finally {
+      saving.current = false;
+    }
+    if (saveAgain.current) { saveAgain.current = false; await flushSave(); }
+  }
+
+  // Check for changes from other devices: every few seconds while the app is open, and on return.
+  useEffect(() => {
+    if (!supabase || !loaded || !household) return;
+    let stop = false;
+    const check = async () => {
+      if (stop || document.visibilityState !== "visible" || saving.current || loadedFor.current !== household) return;
+      if (synced.current.version == null) return;   // versions not set up yet (supabase-sync.sql)
+      try {
+        const v = await kitchenVersion(household);
+        if (v != null && v !== synced.current.version && !saving.current) await pullAndMerge(household);
+      } catch {}
+    };
+    const timer = setInterval(check, 8000);
+    const onShow = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => { stop = true; clearInterval(timer); document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); };
+  }, [loaded, household]);
 
   // A recipe's picture: a colored tile with an illustration for its kind of dish.
   const recipePhoto = (r, { h = 160, w = "100%", radius = 0 } = {}) => {
@@ -751,8 +820,9 @@ export function useKitchenState() {
     // 1) Flush current state to Supabase and wait for confirmation.
     try {
       if (supabase && household && loadedFor.current === household) {
-        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, groceryCleared };
-        await saveKitchen(household, state);
+        latest.current = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, groceryCleared };
+        await flushSave();
+        if (!same(latest.current, synced.current.state)) throw new Error("not saved");
       }
     } catch (e) {
       // If the save fails, STOP — don't wipe caches and reload over unsaved data.
@@ -1202,7 +1272,17 @@ export function useKitchenState() {
     setDupGroups((prev) => prev.filter((_, i) => i !== gi));
   }
 
-  function toggleCheck(key) { setChecked({ ...checked, [key]: !checked[key] }); }
+  function toggleCheck(key) { setChecked((prev) => ({ ...prev, [key]: !prev[key] })); }
+  function shopIsDone(it) {
+    if (it.key.startsWith("g:")) return !!checked[it.key.slice(2)];
+    if (it.key.startsWith("x:")) return !!extras.find((x) => x.id === it.key.slice(2))?.done;
+    return !!checked[it.key];
+  }
+  function shopToggle(it) {
+    if (it.key.startsWith("g:")) toggleCheck(it.key.slice(2));
+    else if (it.key.startsWith("x:")) toggleExtraDone(it.key.slice(2));
+    else toggleCheck(it.key);
+  }
 
   // ---- Extras: non-pantry grocery add-ons (paper towels, coffee, etc.) ----
   function addExtra(text) {
@@ -1827,7 +1907,7 @@ export function useKitchenState() {
     planOpen, setPlanOpen, planOpts, setPlanOpts, planBusy, setPlanBusy, planError, setPlanError,
     planResult, setPlanResult, planUndo, setPlanUndo, prepOpen, setPrepOpen, prepPick, setPrepPick,
     prepBusy, setPrepBusy, prepError, setPrepError, prepPlan, setPrepPlan, cook, setCook,
-    chatOpen, setChatOpen, outEdit, setOutEdit, shopMode, setShopMode, shopChecked, setShopChecked,
+    chatOpen, setChatOpen, outEdit, setOutEdit, shopMode, setShopMode, shopIsDone, shopToggle,
     migratePlan, applyState, loadedFor, recipePhoto, scaledIngredients, weekRecipes, togglePrepPanel, makePrepPlan,
     togglePrepDone, fmtAt, fmtDur, startPrepCookMode, startRecipeCookMode, mealOf, planSlots, planWeek,
     undoPlanWeek, sendChat, addRecipeToSlot, addRecipeToDays, togglePickDay, moveSlot, tapSlot, addSnack,

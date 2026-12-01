@@ -1,6 +1,6 @@
 // Every tab opens without errors, on phone and desktop.
 import { test, expect } from "@playwright/test";
-import { RECIPES, openWithState, goToTab } from "./helpers.js";
+import { RECIPES, openWithState, goToTab, savedState } from "./helpers.js";
 
 const state = {
   recipes: [RECIPES.bowls, RECIPES.tacos, RECIPES.oats],
@@ -77,4 +77,23 @@ test("day tiles show meal pictures; tapping a day opens it and closes the others
   if (today !== pick) await expect(header(today)).toHaveAttribute("aria-expanded", "false");   // one open at a time
   await header(pick).click();
   await expect(header(pick)).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a brand-new kitchen gets a getting-started guide that can be dismissed", async ({ page }) => {
+  await openWithState(page, {});
+  const guide = page.getByRole("region", { name: "Getting started" });
+  await expect(guide.getByRole("heading", { name: "Welcome to your kitchen" })).toBeVisible();
+  await guide.getByRole("button", { name: "Plan my week" }).click();
+  await expect(page.getByText("Only fill empty slots")).toBeVisible();      // the Plan my week panel opened
+  await guide.getByRole("button", { name: "Go to pantry" }).click();
+  await expect(page.getByRole("heading", { name: "Pantry", exact: true })).toBeVisible();
+  await goToTab(page, "Plan");
+  await page.getByRole("button", { name: "Hide getting started" }).click();
+  await expect(guide).toHaveCount(0);
+  expect((await savedState(page)).prefs.welcomeDone).toBe(true);
+});
+
+test("kitchens already in use don't show the guide", async ({ page }) => {
+  await openWithState(page, state);
+  await expect(page.getByRole("region", { name: "Getting started" })).toHaveCount(0);
 });

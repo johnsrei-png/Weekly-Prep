@@ -4,8 +4,9 @@ import { expect } from "@playwright/test";
 
 export const SB_APP = "http://localhost:4174/";
 
-export async function fakeSupabase(page, { households = {}, members = {}, legacy = {}, accounts = { "reid@example.com": "password123" } } = {}) {
-  const db = { households, members, legacy, log: [], accounts: { ...accounts } };
+// Pass `db` (from an earlier call) to share one database between two pages, like two phones.
+export async function fakeSupabase(page, { households = {}, members = {}, legacy = {}, accounts = { "reid@example.com": "password123" }, db: shared } = {}) {
+  const db = shared || { households, members, legacy, log: [], accounts: { ...accounts } };
   let n = 0;
   const newId = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
   const newInvite = () => `INV${n}-CODE`.slice(0, 9);
@@ -65,6 +66,14 @@ export async function fakeSupabase(page, { households = {}, members = {}, legacy
         case "wf_members": return json(route, (db.members[body.p_household] || []).map((m) => ({ ...m, joined_at: "2026-01-01" })));
         case "wf_leave": db.members[body.p_household] = (db.members[body.p_household] || []).filter((m) => m.user_id !== me.id); if (!db.members[body.p_household].length) delete db.households[body.p_household]; return route.fulfill({ status: 204, body: "" });
         case "wf_delete_account": db.accountDeleted = true; for (const id of mine()) { db.members[id] = db.members[id].filter((m) => m.user_id !== me.id); } return route.fulfill({ status: 204, body: "" });
+        case "wf_save_kitchen": {
+          if (db.noVersions) return json(route, { code: "PGRST202", message: "Could not find the function public.wf_save_kitchen" }, 404);
+          const h = db.households[body.p_household];
+          if (!h || !mine().includes(body.p_household)) return json(route, { message: "not a member of this household" }, 400);
+          if ((h.version || 0) !== body.p_version) return json(route, -1);
+          h.state = body.p_state; h.version = (h.version || 0) + 1; db.saves = [...(db.saves || []), body.p_household];
+          return json(route, h.version);
+        }
         default: return json(route, { message: `no fake for ${fn}` }, 404);
       }
     }
@@ -73,9 +82,10 @@ export async function fakeSupabase(page, { households = {}, members = {}, legacy
     if (path === "/rest/v1/wf_households") {
       const id = (url.searchParams.get("id") || "").replace("eq.", "");
       const ok = mine().includes(id);
-      if (req.method() === "GET") return json(route, ok ? [{ state: db.households[id].state, name: db.households[id].name }] : []);
+      if (req.method() === "GET" && db.noVersions && /version/.test(url.searchParams.get("select") || "")) return json(route, { code: "42703", message: "column wf_households.version does not exist" }, 400);
+      if (req.method() === "GET") return json(route, ok ? [{ state: db.households[id].state, name: db.households[id].name, version: db.households[id].version || 0 }] : []);
       if (req.method() === "PATCH") {
-        if (ok) { if (body.state) db.households[id].state = body.state; if (body.name) db.households[id].name = body.name; db.saves = [...(db.saves || []), id]; }
+        if (ok) { if (body.state) { db.households[id].state = body.state; db.households[id].version = (db.households[id].version || 0) + 1; } if (body.name) db.households[id].name = body.name; db.saves = [...(db.saves || []), id]; }
         return route.fulfill({ status: 204, body: "" });
       }
     }

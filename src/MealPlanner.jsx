@@ -8,6 +8,7 @@ import TopBar from "./components/TopBar.jsx";
 import BottomNav from "./components/BottomNav.jsx";
 import SignIn from "./components/SignIn.jsx";
 import Landing from "./components/Landing.jsx";
+import Legal, { LEGAL_PATHS } from "./components/Legal.jsx";
 import NewPassword from "./components/NewPassword.jsx";
 import Onboarding from "./components/Onboarding.jsx";
 import RecipeModal from "./components/RecipeModal.jsx";
@@ -32,6 +33,8 @@ export default function MealPlanner() {
 
   function renderBody() {
     const loading = <div style={{ padding: 40, fontFamily: uiFont, color: C.sub }}>Loading your kitchen…</div>;
+    const legal = LEGAL_PATHS[window.location.pathname.replace(/\/$/, "")];
+    if (legal) return <Legal page={legal} />;   // privacy / terms: open to everyone
     if (supabase && !authReady) return loading;
     if (supabase && !session) {
       if (!authView) return <Landing onStart={setAuthView} />;

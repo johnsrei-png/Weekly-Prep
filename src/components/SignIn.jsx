@@ -73,6 +73,11 @@ export default function SignIn({ initialMode = "signin", onBack }) {
         )}
         {error && <div role="alert" style={{ color: C.danger, fontSize: 14, margin: "2px 4px 10px" }}>{error}</div>}
         {notice && <div role="status" style={{ color: C.sageD, background: C.tint, borderRadius: 12, fontSize: 14, padding: "10px 14px", margin: "2px 0 10px" }}>{notice}</div>}
+        {mode === "create" && (
+          <p style={{ fontSize: 13, color: C.sub, margin: "2px 4px 12px", lineHeight: 1.45 }}>
+            By creating an account you agree to the <a href="/terms" target="_blank" rel="noopener" style={{ color: C.ink }}>terms of use</a> and <a href="/privacy" target="_blank" rel="noopener" style={{ color: C.ink }}>privacy policy</a>.
+          </p>
+        )}
         <button type="submit" disabled={!ready} style={primaryBtn(ready)}>
           {busy ? "One moment…" : mode === "signin" ? "Sign in" : mode === "create" ? "Create account" : "Send reset link"}
         </button>
