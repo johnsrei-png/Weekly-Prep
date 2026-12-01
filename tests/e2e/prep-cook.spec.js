@@ -1,6 +1,6 @@
 // Prep plan + cook mode (Claude's answer is faked).
 import { test, expect } from "@playwright/test";
-import { RECIPES, openWithState, savedState, fakeFunction, goToTab } from "./helpers.js";
+import { RECIPES, openWithState, savedState, fakeFunction, goToTab, openDay } from "./helpers.js";
 
 const plan = {
   summary: "Start the chili first, cook rice while it simmers.", total_minutes: 70, equipment: ["large pot", "rice cooker"],
@@ -47,7 +47,8 @@ test("prep plan: sends the week's recipes, saves the plan, and cook mode resumes
 test("recipe cook mode offers timers for times in the steps and shows scaled ingredients", async ({ page }) => {
   await openWithState(page, state);
   await goToTab(page, "Plan");
-  await page.locator("section").getByText("Chicken Chili").first().click();
+  await openDay(page, "Monday");
+  await page.locator('section[aria-label="Monday"]').getByText("Chicken Chili").first().click();
   await page.getByRole("button", { name: /Cook mode/ }).click();
   await expect(page.getByRole("button", { name: /Start 8 min timer/ })).toBeVisible();
   await page.getByRole("button", { name: "Next", exact: true }).click();

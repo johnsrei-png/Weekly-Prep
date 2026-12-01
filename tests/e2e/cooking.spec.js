@@ -1,6 +1,6 @@
 // Mark cooked / undo, and eating-out slots.
 import { test, expect } from "@playwright/test";
-import { RECIPES, openWithState, savedState, fakeFunction } from "./helpers.js";
+import { RECIPES, openWithState, savedState, fakeFunction, openDay } from "./helpers.js";
 
 const pantry = [
   { item: "chicken breasts", qty: "3", unit: "lb", lowAt: "" },     // plural on purpose: loose matching
@@ -18,6 +18,7 @@ const pantryText = (st) => st.inventory.map((i) => `${i.item}=${i.qty}${i.unit ?
 
 test("Mark cooked takes one batch out of the pantry, and unmarking puts it back", async ({ page }) => {
   await openWithState(page, base);
+  await openDay(page, "Saturday");
   await page.getByRole("button", { name: "Mark cooked" }).last().click();
 
   const note = page.getByRole("status");
@@ -39,6 +40,7 @@ test("Mark cooked takes one batch out of the pantry, and unmarking puts it back"
 
 test("cooked meals drop off the grocery list", async ({ page }) => {
   await openWithState(page, { ...base, inventory: [] });
+  await openDay(page, "Sunday");
   await page.getByRole("button", { name: "Mark cooked" }).last().click();
   await page.getByRole("button", { name: "None" }).click();
   const st = await savedState(page);
@@ -52,7 +54,8 @@ test("a meal can be marked eating out / takeout, edited, moved and cleared", asy
   await fakeFunction(page, "chat", (body) => { chatBody = body; return { reply: "ok" }; });
   await openWithState(page, { recipes: [RECIPES.tacos], weeks: { this: { Monday: { dinner: { recipeId: "r2", servings: 4 } } }, next: {} } });
 
-  await page.getByRole("button", { name: /Eating out\?/ }).nth(1).click();   // Monday lunch
+  await openDay(page, "Monday");
+  await page.locator('section[aria-label="Monday"]').getByRole("button", { name: /Eating out\?/ }).nth(1).click();   // Monday lunch
   await page.getByRole("button", { name: "Takeout" }).click();
   await page.getByPlaceholder("Where? (optional)").fill("Chipotle");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -85,6 +88,7 @@ test("a meal can be marked eating out / takeout, edited, moved and cleared", asy
   await expect.poll(() => chatBody?.plan).toContainEqual({ day: "Tuesday", meal: "Dinner", name: "Eating out (Chipotle) — no cooking needed" });
   await page.getByRole("button", { name: "Close chat" }).click();
 
-  await page.locator("section").nth(1).getByRole("button", { name: "Clear", exact: true }).click();
+  await openDay(page, "Tuesday");
+  await page.locator('section[aria-label="Tuesday"]').getByRole("button", { name: "Clear", exact: true }).click();
   expect((await savedState(page)).weeks.this.Tuesday?.dinner).toBeUndefined();
 });

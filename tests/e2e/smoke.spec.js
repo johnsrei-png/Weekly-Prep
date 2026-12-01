@@ -59,3 +59,22 @@ test("the week grid ends with a 'Week at a glance' tile (8 tiles, so rows come o
   await tile.getByRole("button", { name: /Grocery list/ }).click();
   await expect(page.getByRole("heading", { name: "Grocery list" })).toBeVisible();
 });
+
+test("day tiles show meal pictures; tapping a day opens it and closes the others", async ({ page }) => {
+  await openWithState(page, {
+    recipes: [RECIPES.tacos],
+    weeks: { this: { Tuesday: { dinner: { recipeId: "r2", servings: 4, cooked: true } }, Thursday: { lunch: { out: "takeout", note: "Thai place" } } }, next: {} },
+  });
+  const today = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date().getDay()];
+  const header = (d) => page.locator(`section[aria-label="${d}"] button[aria-expanded]`);
+  await expect(header(today)).toHaveAttribute("aria-expanded", "true");   // today starts open
+
+  const pick = today === "Thursday" ? "Tuesday" : "Thursday";
+  const other = pick === "Thursday" ? "Tuesday" : "Thursday";
+  await expect(page.locator(`section[aria-label="${other}"]`)).toContainText(other === "Tuesday" ? "Turkey Taco Skillet" : "Thai place");   // closed tiles still show the meal
+  await page.locator(`section[aria-label="${pick}"]`).getByText(pick === "Tuesday" ? "Turkey Taco Skillet" : "Thai place").click();
+  await expect(header(pick)).toHaveAttribute("aria-expanded", "true");
+  if (today !== pick) await expect(header(today)).toHaveAttribute("aria-expanded", "false");   // one open at a time
+  await header(pick).click();
+  await expect(header(pick)).toHaveAttribute("aria-expanded", "false");
+});

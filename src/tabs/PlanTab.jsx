@@ -1,5 +1,5 @@
-import React from "react";
-import { ShoppingCart, Plus, X, Check, RefreshCw, Trash2, Utensils, Sparkles, Minus, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Archive, Bookmark, ClipboardList, ChefHat, Clock, Store } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ShoppingCart, Plus, X, Check, RefreshCw, Trash2, Utensils, Sparkles, Minus, BookOpen, Send, MessageCircle, CalendarPlus, GripVertical, SlidersHorizontal, ChevronDown, Archive, Bookmark, ClipboardList, ChefHat, Clock, Store, ChevronRight } from "lucide-react";
 import { DAYS, MEALS, DIETS } from "../lib/constants.js";
 import { C, uiFont, displayFont, stepBtn, inp, prefLabel } from "../theme.js";
 import { useKitchen } from "../state/KitchenContext.js";
@@ -25,6 +25,12 @@ export default function PlanTab() {
     archiveWeek, reloadArchive, deleteArchive, saveRecipe, unsaveRecipe, cookMeal,
     uncookRecipe, totalNeeded,
   } = useKitchen();
+  // Day tiles show pictures of the meals; one day at a time opens for editing.
+  // Today starts open. While moving a meal every day opens, so any slot can be the target.
+  const todayName = DAYS[(new Date().getDay() + 6) % 7];
+  const [openDay, setOpenDay] = useState(activeWeek === "this" ? todayName : null);
+  useEffect(() => { setOpenDay(activeWeek === "this" ? todayName : null); }, [activeWeek]);   // eslint-disable-line
+  const [hoverDay, setHoverDay] = useState(null);
   return (
 
   <div>
@@ -440,21 +446,74 @@ export default function PlanTab() {
     )}
 
     {/* Days in an even grid: two columns on big screens, with a wrap-up tile in the 8th spot */}
-    <div style={{ display: "grid", gap: isWide ? 18 : 12, gridTemplateColumns: isWide ? "repeat(2, minmax(0, 1fr))" : "1fr", alignItems: isWide ? "stretch" : "start" }}>
+    <div style={{ display: "grid", gap: isWide ? 18 : 12, gridTemplateColumns: isWide ? "repeat(2, minmax(0, 1fr))" : "1fr", alignItems: "start" }}>
       {DAYS.map((day, di) => {
         const monday = new Date(); monday.setHours(0, 0, 0, 0);
         monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (activeWeek === "next" ? 7 : 0));
         const date = new Date(monday); date.setDate(monday.getDate() + di);
         const isToday = date.toDateString() === new Date().toDateString();
+        const forceOpen = !!(moving || dragDay || (outEdit && outEdit.key.startsWith(day + "|")));
+        const isOpen = forceOpen || openDay === day;
         const tagStyle = () => ({ display: "inline-block", width: isMobile ? 74 : 92, flexShrink: 0, fontSize: 13, fontWeight: 600, color: C.sub });
         const iconBtn = { width: 34, height: 34, border: "none", background: "transparent", borderRadius: 9, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: C.sub, flexShrink: 0 };
         return (
-        <section key={day} style={{ background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", overflow: "hidden" }}>
-          <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: isMobile ? "16px 16px 10px" : "20px 22px 12px" }}>
+        <section key={day} aria-label={day} onMouseEnter={() => setHoverDay(day)} onMouseLeave={() => setHoverDay(null)} style={{
+          background: C.cream, borderRadius: 18, overflow: "hidden", transition: "box-shadow .18s, transform .18s",
+          boxShadow: !isOpen && hoverDay === day ? "0 10px 28px rgba(24,20,31,.13)" : "0 2px 12px rgba(24,20,31,.06)",
+          transform: !isOpen && hoverDay === day && !isMobile ? "translateY(-2px)" : "none",
+        }}>
+          <button type="button" aria-expanded={isOpen} onClick={() => !forceOpen && setOpenDay(isOpen ? null : day)} style={{
+            width: "100%", display: "flex", alignItems: "baseline", gap: 10, padding: isMobile ? "16px 16px 10px" : "20px 22px 12px",
+            background: "none", border: "none", textAlign: "left", cursor: forceOpen ? "default" : "pointer", color: C.ink, fontFamily: uiFont,
+          }}>
             <h2 style={{ margin: 0, fontSize: isMobile ? 24 : 26, lineHeight: 1.1 }}>{day}</h2>
             <span style={{ fontSize: 14, color: C.sub }}>{date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
-            {isToday && <span style={{ marginLeft: "auto", alignSelf: "center", fontSize: 12, fontWeight: 800, color: C.ctaInk, background: C.cta, borderRadius: 999, padding: "4px 11px" }}>Today</span>}
-          </div>
+            <span style={{ marginLeft: "auto", alignSelf: "center", display: "flex", alignItems: "center", gap: 8 }}>
+              {isToday && <span style={{ fontSize: 12, fontWeight: 800, color: C.ctaInk, background: C.cta, borderRadius: 999, padding: "4px 11px" }}>Today</span>}
+              {!forceOpen && <ChevronDown size={20} color={C.sub} style={{ transform: isOpen ? "rotate(180deg)" : "none", transition: "transform .2s" }} />}
+            </span>
+          </button>
+          {!isOpen ? (
+            // Closed: a picture of each meal. Tapping anywhere opens the day.
+            <div onClick={() => setOpenDay(day)} style={{ cursor: "pointer", padding: isMobile ? "2px 16px 16px" : "2px 22px 20px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: isMobile ? 8 : 12 }}>
+                {MEALS.map((m) => {
+                  const entry = plan[day]?.[m.id];
+                  const r = entry?.recipeId && recipes.find((x) => x.id === entry.recipeId);
+                  const k = entry?.out ? (OUT_KINDS[entry.out] || OUT_KINDS.out) : null;
+                  const h = isMobile ? 74 : 92;
+                  let pic, name, sub;
+                  if (r) {
+                    pic = <div style={{ position: "relative", filter: entry.cooked ? "grayscale(.5) opacity(.8)" : "none" }}>{recipePhoto(r, { h, w: "100%", radius: 14 })}</div>;
+                    name = r.name; sub = m.label;
+                  } else if (k) {
+                    const Ic = k.icon;
+                    pic = <div style={{ height: h, borderRadius: 14, background: `linear-gradient(140deg, ${k.bg[0]}, ${k.bg[1]})`, display: "flex", alignItems: "center", justifyContent: "center" }}><Ic size={isMobile ? 28 : 34} color={k.fg} strokeWidth={1.8} /></div>;
+                    name = entry.note || k.label; sub = m.label;
+                  } else {
+                    pic = <div style={{ height: h, borderRadius: 14, border: `2px dashed ${C.line}`, display: "flex", alignItems: "center", justifyContent: "center", color: "#B9B5C1" }}><Plus size={isMobile ? 20 : 24} /></div>;
+                    name = null; sub = m.label;
+                  }
+                  return (
+                    <div key={m.id} style={{ minWidth: 0 }}>
+                      <div style={{ position: "relative" }}>
+                        {pic}
+                        {entry?.cooked && <span title="Cooked" style={{ position: "absolute", top: 6, right: 6, width: 22, height: 22, borderRadius: 999, background: C.sage, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 1px 3px rgba(0,0,0,.2)" }}><Check size={13} color="#fff" strokeWidth={3} /></span>}
+                      </div>
+                      <div style={{ fontSize: 12, color: C.sub, marginTop: 7 }}>{sub}</div>
+                      <div style={{ fontSize: isMobile ? 13 : 14, lineHeight: 1.25, marginTop: 1, color: name ? (entry?.cooked ? C.sub : C.ink) : "#A4A0AD", fontWeight: name ? 700 : 500,
+                        display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{name || "Nothing yet"}</div>
+                    </div>
+                  );
+                })}
+              </div>
+              {(plan[day]?.snacks || []).length > 0 && (
+                <div style={{ fontSize: 13, color: C.sub, marginTop: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <strong style={{ color: C.ink, fontWeight: 700 }}>Snacks:</strong> {(plan[day].snacks || []).map((sn) => sn.text).join(", ")}
+                </div>
+              )}
+            </div>
+          ) : (<>
           <div>
             {MEALS.map((m) => {
               const slotKey = `${day}|${m.id}`;
@@ -632,6 +691,7 @@ export default function PlanTab() {
               )}
             </div>
           </div>
+          </>)}
         </section>
         );
       })}

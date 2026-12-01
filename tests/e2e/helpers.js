@@ -1,4 +1,5 @@
 // Shared helpers for the browser tests.
+import { expect } from "@playwright/test";
 
 export const RECIPES = {
   bowls: { id: "r1", name: "Chicken Spinach Rice Bowls", time: 40, servings: 4, tags: ["dinner"], steps: ["Cook rice.", "Sear chicken 8 minutes.", "Assemble."],
@@ -45,4 +46,11 @@ export async function fakeFunction(page, name, handler) {
     const res = await handler(body, route.request());
     await route.fulfill({ status: res?.status || 200, json: res?.json ?? res });
   });
+}
+
+// Day tiles on the Meal Plan tab are closed (pictures only) except today's; this opens one.
+export async function openDay(page, day) {
+  const header = page.locator(`section[aria-label="${day}"] button[aria-expanded]`);
+  if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();
+  await expect(header).toHaveAttribute("aria-expanded", "true");
 }
