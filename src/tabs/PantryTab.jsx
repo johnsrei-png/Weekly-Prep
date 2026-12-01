@@ -14,7 +14,7 @@ export default function PantryTab() {
     mergeFrom, setMergeFrom, pantrySearch, setPantrySearch, receiptParsing, receiptError,
     receiptItems, itemSuggestions, lowStock, addInventory, pickSuggestion, parseReceiptFile,
     toggleReceiptItem, editReceiptItem, cancelReceipt, confirmReceipt, adjustInv, removeInventory,
-    mergeInventory, findDuplicates, setDupKeep, combineDupGroup, dismissDupGroup,
+    mergeInventory, findDuplicates, setDupKeep, combineDupGroup, dismissDupGroup, pantryOnList, setPantryOnList,
   } = useKitchen();
   return (
 
@@ -34,6 +34,22 @@ export default function PantryTab() {
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; parseReceiptFile(f); }}
           style={{ display: "none" }} />
       </label>
+    </div>
+
+    {/* Whether the grocery list takes what's in the pantry into account */}
+    <div style={{ display: "flex", alignItems: "center", gap: 14, background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", padding: isMobile ? "14px 16px" : "16px 20px", marginBottom: 18 }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div id="pantry-on-list" style={{ fontSize: 15.5, fontWeight: 700 }}>Subtract pantry from grocery list</div>
+        <div style={{ fontSize: 13.5, color: C.sub, marginTop: 3, lineHeight: 1.4 }}>
+          {pantryOnList ? "On: things you already have are left off the list." : "Off: the list shows everything your meals need, even if it's in the pantry."}
+        </div>
+      </div>
+      <button role="switch" aria-checked={pantryOnList} aria-labelledby="pantry-on-list" onClick={() => setPantryOnList(!pantryOnList)} style={{
+        flexShrink: 0, width: 52, height: 30, borderRadius: 999, border: "none", padding: 3, cursor: "pointer",
+        background: pantryOnList ? C.sage : "#C9C6D0", display: "flex", justifyContent: pantryOnList ? "flex-end" : "flex-start", transition: "background .15s",
+      }}>
+        <span style={{ width: 24, height: 24, borderRadius: 999, background: "#fff", boxShadow: "0 1px 3px rgba(0,0,0,.25)" }} />
+      </button>
     </div>
 
     <div style={isWide ? { display: "grid", gridTemplateColumns: "400px minmax(0, 1fr)", gap: 32, alignItems: "start" } : undefined}>

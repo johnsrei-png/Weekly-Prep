@@ -92,6 +92,7 @@ address forwards there via `netlify.toml`). Supabase Site URL / Redirect URLs po
 - **Mark cooked** (`cookMeal`) takes one batch out of the pantry (matching names via `findPantryRow`: exact, then
   `nameKey`, then grocery merges), marks every slot of that recipe, and stores `used` (what was removed, in the pantry
   row's unit) on each slot. Unmarking (`uncookRecipe`) puts `used` back.
+- `prefs.pantryOnList` (Pantry tab switch, default on): when false, the grocery list ignores the pantry entirely.
 - Pantry rows: `{ item, qty, unit, lowAt }` (qty is stored as a string). Unit helpers: `toBase`, `addIntoPantryRow`,
   `unitsCompatible`, `nameKey` (loose name match: plurals, word order, filler words).
 - **Clear list** (Grocery tab) saves `groceryCleared[this|next] = { "item|unit": qty }`: those items stay hidden unless a

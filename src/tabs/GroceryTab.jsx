@@ -12,14 +12,14 @@ export default function GroceryTab() {
     extras, extraInput, setExtraInput, costEstimate, costEstimating, costError,
     setShopMode, setShopChecked, groceryList, totalNeeded, toggleCheck, addExtra,
     toggleExtraDone, toggleExtraRecurring, removeExtra, takeOffItem, mergeGroceryInto, unmergeGrocery,
-    mergedSources, estimateCost, exportList, shareList, clearedCount, clearGroceryList, restoreGroceryList,
+    mergedSources, estimateCost, exportList, shareList, pantryOnList, clearedCount, clearGroceryList, restoreGroceryList,
   } = useKitchen();
   return (
 
   <div>
     <div style={{ marginBottom: 18 }}>
       <h1 style={{ margin: 0, fontSize: isMobile ? 40 : 48, lineHeight: 1 }}>Grocery list</h1>
-      <div style={{ fontSize: 15, color: C.sub, marginTop: 8 }}>{totalNeeded ? `${totalNeeded} item${totalNeeded !== 1 ? "s" : ""} · your pantry is already subtracted` : clearedCount ? "List cleared" : "Nothing to buy for your recipes yet"}</div>
+      <div style={{ fontSize: 15, color: C.sub, marginTop: 8 }}>{totalNeeded ? `${totalNeeded} item${totalNeeded !== 1 ? "s" : ""} · ${pantryOnList ? "your pantry is already subtracted" : "pantry not subtracted (turned off on the Pantry tab)"}` : clearedCount ? "List cleared" : "Nothing to buy for your recipes yet"}</div>
       {clearedCount > 0 && (
         <div style={{ fontSize: 14, color: C.sub, marginTop: 6 }}>
           {clearedCount} item{clearedCount !== 1 ? "s" : ""} cleared. They come back if a new meal needs more.{" "}

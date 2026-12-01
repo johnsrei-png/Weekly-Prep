@@ -885,9 +885,15 @@ export function useKitchenState() {
   }, [newInv.item, itemIndex]);
 
   // ---- Grocery list = needed minus pantry (with unit conversion) ----------
+  // The Pantry tab's "Subtract from grocery list" switch (saved in prefs) can turn the pantry off.
+  const pantryOnList = prefs.pantryOnList !== false;
+  function setPantryOnList(on) {
+    setPrefs((p) => ({ ...p, pantryOnList: on }));
+    setPrefsDraft((p) => ({ ...p, pantryOnList: on }));
+  }
   const fullGroceryList = useMemo(() => {
     const invMap = {};
-    inventory.forEach((inv) => { invMap[norm(inv.item)] = inv; });
+    if (pantryOnList) inventory.forEach((inv) => { invMap[norm(inv.item)] = inv; });   // pantry toggle off: list everything
     const neededRaw = aggregated.map((ing) => {
       const have = invMap[norm(ing.item)];
       let needQty = ing.qty;
@@ -957,7 +963,7 @@ export function useKitchenState() {
     }
 
     return byCat;
-  }, [aggregated, inventory, plan, tripHidden]);
+  }, [aggregated, inventory, plan, tripHidden, pantryOnList]);
 
   // "Clear list" hides what's on the list now. An item comes back only if more of it is
   // needed later (e.g. you add another meal that uses it).
@@ -1812,7 +1818,7 @@ export function useKitchenState() {
     dupError, setDupError, mergeFrom, setMergeFrom, pantrySearch, setPantrySearch, viewRecipe, setViewRecipe,
     chatLog, setChatLog, chatInput, setChatInput, chatBusy, setChatBusy, addingFor, setAddingFor,
     addMeal, setAddMeal, dragDay, setDragDay, dragOver, setDragOver, moving, setMoving,
-    prefs, setPrefs, prefsDraft, setPrefsDraft, archives, setArchives, savedIds, setSavedIds,
+    prefs, setPrefs, prefsDraft, setPrefsDraft, pantryOnList, setPantryOnList, archives, setArchives, savedIds, setSavedIds,
     showArchives, setShowArchives, snackInputs, setSnackInputs, parsing, setParsing, parseError, setParseError,
     addingSavedFor, setAddingSavedFor, pickDays, setPickDays, receiptParsing, setReceiptParsing, receiptError, setReceiptError,
     receiptItems, setReceiptItems, costEstimate, setCostEstimate, costSig, setCostSig, costEstimating, setCostEstimating,

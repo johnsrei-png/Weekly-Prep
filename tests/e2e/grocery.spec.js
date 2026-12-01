@@ -55,3 +55,26 @@ test("Clear list empties it (and one-time extras), lasts after a reload, and can
   s = await savedState(page);
   expect(s.groceryCleared.this).toBeUndefined();
 });
+
+test("the Pantry tab switch decides whether the pantry is subtracted from the list", async ({ page }) => {
+  await openWithState(page, {
+    recipes: [RECIPES.tacos], defaultServings: 4,
+    inventory: [{ item: "black beans", qty: "5", unit: "can", lowAt: "" }],
+    weeks: { this: { Monday: { dinner: { recipeId: "r2", servings: 4 } } }, next: {} },
+  });
+  await goToTab(page, "Pantry");
+  const sw = page.getByRole("switch", { name: "Subtract pantry from grocery list" });
+  await expect(sw).toHaveAttribute("aria-checked", "true");
+  await sw.click();
+  await expect(sw).toHaveAttribute("aria-checked", "false");
+  expect((await savedState(page)).prefs.pantryOnList).toBe(false);
+
+  await goToTab(page, "List");
+  await expect(page.getByText("black beans")).toBeVisible();          // listed even though it's in the pantry
+  await expect(page.getByText(/pantry not subtracted/)).toBeVisible();
+
+  await goToTab(page, "Pantry");
+  await page.getByRole("switch", { name: "Subtract pantry from grocery list" }).click();
+  await goToTab(page, "List");
+  await expect(page.getByText("black beans")).toHaveCount(0);
+});
