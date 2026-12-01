@@ -24,10 +24,10 @@ import PantryTab from "./tabs/PantryTab.jsx";
 export default function MealPlanner() {
   const kitchen = useKitchenState();
   const { authReady, session, recovering, households, household, setHouseholdState, refreshHouseholds, signOutNow, loaded, loadError, setLoadTick, isMobile, isWide, tab, setTab, lowStock, pendingJoin } = kitchen;
-  // Signed-out screen: new visitors see the front page first; invite links, the installed
-  // app and devices that have signed in before go straight to sign-in.
-  const [authView, setAuthView] = useState(() => (pendingJoin || isInstalledApp() || hasSignedInHere()) ? "signin" : null);
-  useEffect(() => { if (session) { try { localStorage.setItem(RETURNING_KEY, "1"); } catch {} } }, [session]);
+  // Signed out: everyone sees the front page (with Sign in / Get started), except invite
+  // links, which go straight to sign-in so the invite isn't lost in the shuffle.
+  const [authView, setAuthView] = useState(() => (pendingJoin ? "signin" : null));
+  useEffect(() => { if (!session) setAuthView(pendingJoin ? "signin" : null); }, [session]);   // signing out returns to the front page
   return <KitchenContext.Provider value={kitchen}>{renderBody()}</KitchenContext.Provider>;
 
   function renderBody() {
@@ -80,12 +80,4 @@ export default function MealPlanner() {
       </div>
     );
   }
-}
-
-const RETURNING_KEY = "wf_signed_in_before";
-function hasSignedInHere() {
-  try { return !!localStorage.getItem(RETURNING_KEY); } catch { return false; }
-}
-function isInstalledApp() {
-  try { return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true; } catch { return false; }
 }

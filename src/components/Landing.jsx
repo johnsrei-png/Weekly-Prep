@@ -44,7 +44,7 @@ export default function Landing({ onStart }) {
             </p>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 28 }}>
               <button onClick={() => onStart("create")} style={primary}>Get started</button>
-              <button onClick={() => onStart("signin")} style={secondary}>I have an account</button>
+              <button onClick={() => onStart("signin")} style={secondary}>Sign in</button>
             </div>
             <p style={{ margin: "16px 0 0", fontSize: 14, color: C.sub }}>Works on your phone and computer. Add it to your home screen like an app.</p>
           </div>

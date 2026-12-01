@@ -15,14 +15,14 @@ test("sign in with email + password; a wrong password shows an error", async ({ 
   await expect(page.getByRole("heading", { name: "Set up your kitchen" })).toBeVisible();   // no households yet
 });
 
-test("new visitors see the front page; devices that have signed in before go straight to sign-in", async ({ page }) => {
+test("anyone signed out sees the front page, with Sign in and Get started", async ({ page }) => {
   await fakeSupabase(page);
   await page.goto(SB_APP);
   await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Everything your week needs" })).toBeVisible();
   const noSideScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   expect(noSideScroll).toBe(true);
-  await page.getByRole("button", { name: "I have an account" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();   // the one next to Get started
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.getByRole("button", { name: "About WeeklyForkast" }).click();
   await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();
@@ -31,8 +31,7 @@ test("new visitors see the front page; devices that have signed in before go str
   await expect(page.getByRole("heading", { name: "Set up your kitchen" })).toBeVisible();
   await page.evaluate(() => localStorage.removeItem(Object.keys(localStorage).find((k) => k.startsWith("sb-")) || "none"));
   await page.reload();
-  await expect(page.getByLabel("Email")).toBeVisible();   // signed out, but this device has an account: no front page
-  await expect(page.getByRole("heading", { name: /Plan the week/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();   // signed out again: front page
 });
 
 test("an invite link skips the front page", async ({ page }) => {
@@ -174,7 +173,7 @@ test("switching households keeps their data separate; leave, sign out", async ({
 
   await page.getByRole("button", { name: "Household settings" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();   // back to the front page
 });
 
 test("delete account asks you to type DELETE, then signs you out", async ({ page }) => {
@@ -192,6 +191,6 @@ test("delete account asks you to type DELETE, then signs you out", async ({ page
   expect(db.accountDeleted).toBeUndefined();                          // wrong word: nothing happens
   answer = "DELETE";
   await page.getByRole("button", { name: "Delete account" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();
   expect(db.accountDeleted).toBe(true);
 });
