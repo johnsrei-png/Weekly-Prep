@@ -94,6 +94,9 @@ address forwards there via `netlify.toml`). Supabase Site URL / Redirect URLs po
   row's unit) on each slot. Unmarking (`uncookRecipe`) puts `used` back.
 - Pantry rows: `{ item, qty, unit, lowAt }` (qty is stored as a string). Unit helpers: `toBase`, `addIntoPantryRow`,
   `unitsCompatible`, `nameKey` (loose name match: plurals, word order, filler words).
+- **Clear list** (Grocery tab) saves `groceryCleared[this|next] = { "item|unit": qty }`: those items stay hidden unless a
+  later plan needs more than the cleared amount; it also drops one-time extras. "Bring them back" deletes that week's entry;
+  archiving a week rolls it forward with the plan.
 - Also saved: recipes, ratings (1–5★), recipe categories, archives, extras, `groceryMerges`, `notDupes`,
   `prepPlan` (`{week, names, summary, total_minutes, equipment, steps:[{at,title,text,recipes,timer}], storage, done}`).
 

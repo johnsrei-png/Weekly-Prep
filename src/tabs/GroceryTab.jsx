@@ -1,5 +1,5 @@
 import React from "react";
-import { ShoppingCart, Plus, X, Check, Download, RefreshCw, Send, DollarSign, GitMerge } from "lucide-react";
+import { ShoppingCart, Plus, X, Check, Download, RefreshCw, Send, DollarSign, GitMerge, Eraser } from "lucide-react";
 import { CAT_ORDER, CAT_LABEL } from "../lib/constants.js";
 import { norm, fmtNeed } from "../lib/units.js";
 import { C, uiFont, displayFont } from "../theme.js";
@@ -12,20 +12,26 @@ export default function GroceryTab() {
     extras, extraInput, setExtraInput, costEstimate, costEstimating, costError,
     setShopMode, setShopChecked, groceryList, totalNeeded, toggleCheck, addExtra,
     toggleExtraDone, toggleExtraRecurring, removeExtra, takeOffItem, mergeGroceryInto, unmergeGrocery,
-    mergedSources, estimateCost, exportList, shareList,
+    mergedSources, estimateCost, exportList, shareList, clearedCount, clearGroceryList, restoreGroceryList,
   } = useKitchen();
   return (
 
   <div>
     <div style={{ marginBottom: 18 }}>
       <h1 style={{ margin: 0, fontSize: isMobile ? 40 : 48, lineHeight: 1 }}>Grocery list</h1>
-      <div style={{ fontSize: 15, color: C.sub, marginTop: 8 }}>{totalNeeded ? `${totalNeeded} item${totalNeeded !== 1 ? "s" : ""} · your pantry is already subtracted` : "Nothing to buy for your recipes yet"}</div>
+      <div style={{ fontSize: 15, color: C.sub, marginTop: 8 }}>{totalNeeded ? `${totalNeeded} item${totalNeeded !== 1 ? "s" : ""} · your pantry is already subtracted` : clearedCount ? "List cleared" : "Nothing to buy for your recipes yet"}</div>
+      {clearedCount > 0 && (
+        <div style={{ fontSize: 14, color: C.sub, marginTop: 6 }}>
+          {clearedCount} item{clearedCount !== 1 ? "s" : ""} cleared. They come back if a new meal needs more.{" "}
+          <button onClick={restoreGroceryList} style={{ background: "none", border: "none", padding: 0, color: C.ink, fontSize: 14, fontWeight: 700, textDecoration: "underline", cursor: "pointer" }}>Bring them back</button>
+        </div>
+      )}
     </div>
     {totalNeeded === 0 ? (
       <div style={{ background: C.cream, borderRadius: 18, boxShadow: "0 2px 12px rgba(24,20,31,.06)", textAlign: "center", padding: "36px 20px", color: C.sub, marginBottom: 24 }}>
         <ShoppingCart size={34} color={C.sage} strokeWidth={1.6} />
         <p style={{ fontSize: 16, color: C.ink, fontWeight: 700, margin: "10px 0 4px" }}>You're all set</p>
-        <p style={{ fontSize: 14, margin: 0 }}>Plan some meals, or add extras below.</p>
+        <p style={{ fontSize: 14, margin: 0 }}>{clearedCount ? "New items show up here as you plan more meals." : "Plan some meals, or add extras below."}</p>
       </div>
     ) : (
       <>
@@ -39,6 +45,7 @@ export default function GroceryTab() {
               <button onClick={shareList} style={outline}><Send size={15} /> Text list</button>
               <button onClick={estimateCost} disabled={costEstimating} style={{ ...outline, opacity: costEstimating ? .6 : 1, cursor: costEstimating ? "wait" : "pointer" }}><DollarSign size={15} /> {costEstimating ? "Estimating…" : "Estimate cost"}</button>
               <button onClick={exportList} style={outline}><Download size={15} /> Export</button>
+              <button onClick={() => { if (window.confirm("Clear the grocery list? Checked-off and one-time extras are removed too. Items come back only if a new meal needs more.")) clearGroceryList(); }} style={outline}><Eraser size={15} /> Clear list</button>
             </div>
           );
         })()}

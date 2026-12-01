@@ -16,6 +16,8 @@ import { STAPLES } from "../staples.js";
 
 // All of the app's data and actions. MealPlanner calls this once and shares the
 // result with every screen through KitchenContext (screens use useKitchen()).
+const NO_CLEARED = {};
+
 export function useKitchenState() {
   const [tab, setTab] = useState("plan");
   const [isMobile, setIsMobile] = useState(typeof window !== "undefined" && window.innerWidth < 640);
@@ -55,6 +57,7 @@ export function useKitchenState() {
   const [loaded, setLoaded] = useState(false);
   const [newInv, setNewInv] = useState({ item: "", qty: "", unit: "oz", lowAt: "" });
   const [showSuggest, setShowSuggest] = useState(false);
+  const [groceryCleared, setGroceryCleared] = useState({});   // { this|next: { "item|unit": qty } } items cleared off the grocery list
   const [notDupes, setNotDupes] = useState([]);     // pantry name groups the user said are NOT duplicates
   const [dupGroups, setDupGroups] = useState(null);   // [{keep, items:[names]}] suggestions awaiting review
   const [dupLoading, setDupLoading] = useState(false);
@@ -170,6 +173,7 @@ export function useKitchenState() {
     setRecipeCatMap(s.recipeCatMap || {});
     setGroceryMerges(s.groceryMerges || {});
     setNotDupes(s.notDupes || []);
+    setGroceryCleared(s.groceryCleared || {});
     setPrepPlan(s.prepPlan || null);
   }
 
@@ -252,14 +256,14 @@ export function useKitchenState() {
   // ---- Persist on any change ----------------------------------------------
   useEffect(() => {
     if (!loaded) return;
-    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan };
+    const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, groceryCleared };
     if (supabase) {
       if (!household || loadedFor.current !== household) return;
       saveKitchen(household, state).catch(() => {});
     } else {
       localStorage.setItem("wt_state", JSON.stringify(state));
     }
-  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, loaded, household]);
+  }, [recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, groceryCleared, loaded, household]);
 
 
   // A recipe's picture: a colored tile with an illustration for its kind of dish.
@@ -747,7 +751,7 @@ export function useKitchenState() {
     // 1) Flush current state to Supabase and wait for confirmation.
     try {
       if (supabase && household && loadedFor.current === household) {
-        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan };
+        const state = { recipes, weeks, activeWeek, inventory, checked, defaultServings, prefs, archives, savedIds, extras, ratings, recipeCats, recipeCatMap, groceryMerges, notDupes, prepPlan, groceryCleared };
         await saveKitchen(household, state);
       }
     } catch (e) {
@@ -881,7 +885,7 @@ export function useKitchenState() {
   }, [newInv.item, itemIndex]);
 
   // ---- Grocery list = needed minus pantry (with unit conversion) ----------
-  const groceryList = useMemo(() => {
+  const fullGroceryList = useMemo(() => {
     const invMap = {};
     inventory.forEach((inv) => { invMap[norm(inv.item)] = inv; });
     const neededRaw = aggregated.map((ing) => {
@@ -954,6 +958,31 @@ export function useKitchenState() {
 
     return byCat;
   }, [aggregated, inventory, plan, tripHidden]);
+
+  // "Clear list" hides what's on the list now. An item comes back only if more of it is
+  // needed later (e.g. you add another meal that uses it).
+  const clearedNow = groceryCleared[activeWeek] || NO_CLEARED;
+  const groceryKey = (n) => norm(n.item) + "|" + (n.unit || "");
+  const groceryList = useMemo(() => {
+    if (!Object.keys(clearedNow).length) return fullGroceryList;
+    const out = {};
+    Object.entries(fullGroceryList).forEach(([cat, arr]) => {
+      const keep = arr.filter((n) => !(groceryKey(n) in clearedNow) || n.needQty > clearedNow[groceryKey(n)] + 0.01);
+      if (keep.length) out[cat] = keep;
+    });
+    return out;
+  }, [fullGroceryList, clearedNow]);
+  const clearedCount = Object.keys(clearedNow).length;
+  function clearGroceryList() {
+    const add = {};
+    Object.values(fullGroceryList).forEach((arr) => arr.forEach((n) => { add[groceryKey(n)] = n.needQty; }));
+    setGroceryCleared((prev) => ({ ...prev, [activeWeek]: { ...(prev[activeWeek] || {}), ...add } }));
+    setChecked({});
+    setExtras((prev) => prev.filter((x) => x.recurring).map((x) => ({ ...x, done: false })));
+  }
+  function restoreGroceryList() {
+    setGroceryCleared((prev) => { const next = { ...prev }; delete next[activeWeek]; return next; });
+  }
 
   const totalNeeded = Object.values(groceryList).reduce((a, arr) => a + arr.length, 0);
   const lowStock = inventory.filter((inv) => inv.lowAt && parseFloat(inv.qty) <= parseFloat(inv.lowAt));
@@ -1266,6 +1295,7 @@ export function useKitchenState() {
       if (activeWeek === "this") return { this: prev.next || {}, next: {} };
       return { ...prev, next: {} };
     });
+    setGroceryCleared((prev) => (activeWeek === "this" ? { this: prev.next || {} } : { this: prev.this || {} }));
     setActiveWeek("this");
     setShowArchives(true);
   }
@@ -1774,7 +1804,7 @@ export function useKitchenState() {
   return {
     tab, setTab, isMobile, setIsMobile, isWide, setIsWide, recipes, setRecipes,
     weeks, setWeeks, activeWeek, setActiveWeek, plan, setPlan, inventory, setInventory,
-    checked, setChecked, tripHidden, setTripHidden, groceryMerges, setGroceryMerges, gMergeFrom, setGMergeFrom,
+    checked, setChecked, tripHidden, setTripHidden, groceryCleared, clearedCount, clearGroceryList, restoreGroceryList, groceryMerges, setGroceryMerges, gMergeFrom, setGMergeFrom,
     loadError, setLoadError, loadTick, setLoadTick, extras, setExtras, ratings, setRatings,
     recipeCats, setRecipeCats, recipeCatMap, setRecipeCatMap, catPickup, setCatPickup, newCatInput, setNewCatInput,
     extraInput, setExtraInput, defaultServings, setDefaultServings, loaded, setLoaded, newInv, setNewInv,
