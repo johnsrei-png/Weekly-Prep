@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import { supabase } from "./supabase.js";
 import { C, uiFont } from "./theme.js";
@@ -7,6 +7,7 @@ import { useKitchenState } from "./state/useKitchenState.jsx";
 import TopBar from "./components/TopBar.jsx";
 import BottomNav from "./components/BottomNav.jsx";
 import SignIn from "./components/SignIn.jsx";
+import Landing from "./components/Landing.jsx";
 import NewPassword from "./components/NewPassword.jsx";
 import Onboarding from "./components/Onboarding.jsx";
 import RecipeModal from "./components/RecipeModal.jsx";
@@ -22,13 +23,20 @@ import PantryTab from "./tabs/PantryTab.jsx";
 // the phone tab bar and the pop-ups. Screens live in src/tabs and src/components.
 export default function MealPlanner() {
   const kitchen = useKitchenState();
-  const { authReady, session, recovering, households, household, setHouseholdState, refreshHouseholds, signOutNow, loaded, loadError, setLoadTick, isMobile, isWide, tab, setTab, lowStock } = kitchen;
+  const { authReady, session, recovering, households, household, setHouseholdState, refreshHouseholds, signOutNow, loaded, loadError, setLoadTick, isMobile, isWide, tab, setTab, lowStock, pendingJoin } = kitchen;
+  // Signed-out screen: new visitors see the front page first; invite links, the installed
+  // app and devices that have signed in before go straight to sign-in.
+  const [authView, setAuthView] = useState(() => (pendingJoin || isInstalledApp() || hasSignedInHere()) ? "signin" : null);
+  useEffect(() => { if (session) { try { localStorage.setItem(RETURNING_KEY, "1"); } catch {} } }, [session]);
   return <KitchenContext.Provider value={kitchen}>{renderBody()}</KitchenContext.Provider>;
 
   function renderBody() {
     const loading = <div style={{ padding: 40, fontFamily: uiFont, color: C.sub }}>Loading your kitchen…</div>;
     if (supabase && !authReady) return loading;
-    if (supabase && !session) return <SignIn />;
+    if (supabase && !session) {
+      if (!authView) return <Landing onStart={setAuthView} />;
+      return <SignIn key={authView} initialMode={authView} onBack={() => { setAuthView(null); window.scrollTo(0, 0); }} />;
+    }
     if (supabase && recovering) return <NewPassword />;
     if (supabase && households === null && !loadError) return loading;
     if (supabase && !household && !loadError) return <Onboarding />;
@@ -72,4 +80,12 @@ export default function MealPlanner() {
       </div>
     );
   }
+}
+
+const RETURNING_KEY = "wf_signed_in_before";
+function hasSignedInHere() {
+  try { return !!localStorage.getItem(RETURNING_KEY); } catch { return false; }
+}
+function isInstalledApp() {
+  try { return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true; } catch { return false; }
 }

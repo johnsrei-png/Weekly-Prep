@@ -1,12 +1,13 @@
 // Accounts and households, against a fake Supabase (no real data is touched).
 import { test, expect } from "@playwright/test";
-import { fakeSupabase, signIn, SB_APP } from "./fakeSupabase.js";
+import { fakeSupabase, signIn, toSignIn, SB_APP } from "./fakeSupabase.js";
 
 const pantry = (items) => ({ inventory: items.map((item) => ({ item, qty: "1", unit: "", lowAt: "" })) });
 
 test("sign in with email + password; a wrong password shows an error", async ({ page }) => {
   await fakeSupabase(page);
   await page.goto(SB_APP);
+  await toSignIn(page);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await signIn(page, "reid@example.com", "wrong-password");
   await expect(page.getByRole("alert")).toContainText("don't match");
@@ -14,10 +15,37 @@ test("sign in with email + password; a wrong password shows an error", async ({ 
   await expect(page.getByRole("heading", { name: "Set up your kitchen" })).toBeVisible();   // no households yet
 });
 
+test("new visitors see the front page; devices that have signed in before go straight to sign-in", async ({ page }) => {
+  await fakeSupabase(page);
+  await page.goto(SB_APP);
+  await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Everything your week needs" })).toBeVisible();
+  const noSideScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  expect(noSideScroll).toBe(true);
+  await page.getByRole("button", { name: "I have an account" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByRole("button", { name: "About WeeklyForkast" }).click();
+  await expect(page.getByRole("heading", { name: /Plan the week/ })).toBeVisible();
+
+  await signIn(page);
+  await expect(page.getByRole("heading", { name: "Set up your kitchen" })).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem(Object.keys(localStorage).find((k) => k.startsWith("sb-")) || "none"));
+  await page.reload();
+  await expect(page.getByLabel("Email")).toBeVisible();   // signed out, but this device has an account: no front page
+  await expect(page.getByRole("heading", { name: /Plan the week/ })).toHaveCount(0);
+});
+
+test("an invite link skips the front page", async ({ page }) => {
+  await fakeSupabase(page);
+  await page.goto(SB_APP + "?join=K7QX-2MPA");
+  await expect(page.getByText("join the household you were invited to")).toBeVisible();
+});
+
 test("create an account (and a friendly error if the email already has one)", async ({ page }) => {
   const db = await fakeSupabase(page);
   await page.goto(SB_APP);
-  await page.getByRole("tab", { name: "Create account" }).click();
+  await page.getByRole("button", { name: "Get started" }).first().click();   // the front page opens Create account
+  await expect(page.getByRole("tab", { name: "Create account" })).toHaveAttribute("aria-selected", "true");
   await page.getByLabel("Email").fill("reid@example.com");
   await page.getByLabel("Password", { exact: true }).fill("short");
   await expect(page.getByRole("button", { name: "Create account", exact: true }).last()).toBeDisabled();   // 8+ characters
@@ -33,6 +61,7 @@ test("create an account (and a friendly error if the email already has one)", as
 test("forgot password: sends a reset email; the link opens a 'set a new password' screen", async ({ page }) => {
   const db = await fakeSupabase(page);
   await page.goto(SB_APP);
+  await toSignIn(page);
   await page.getByRole("button", { name: "Forgot password?" }).click();
   await page.getByLabel("Email").fill("reid@example.com");
   await page.getByRole("button", { name: "Send reset link" }).click();

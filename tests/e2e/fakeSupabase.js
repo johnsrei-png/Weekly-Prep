@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 // A small in-memory stand-in for Supabase (auth + households), used by the
 // account tests. It intercepts the app's requests to https://fake.supabase.co.
 
@@ -84,7 +85,16 @@ export async function fakeSupabase(page, { households = {}, members = {}, legacy
 }
 
 /** Sign in through the real screen. */
+// New visitors land on the front page first; this steps past it to the sign-in form.
+export async function toSignIn(page) {
+  const email = page.getByLabel("Email");
+  const header = page.getByRole("button", { name: "Sign in", exact: true }).first();
+  await expect(email.or(header).first()).toBeVisible();
+  if (!(await email.isVisible())) await header.click();
+}
+
 export async function signIn(page, email = "reid@example.com", password = "password123") {
+  await toSignIn(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).last().click();

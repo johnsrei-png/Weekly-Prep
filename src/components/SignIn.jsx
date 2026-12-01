@@ -4,9 +4,9 @@ import { useKitchen } from "../state/KitchenContext.js";
 import AuthLayout, { field, primaryBtn, linkBtn } from "./AuthLayout.jsx";
 
 // Sign in, create an account, or ask for a password-reset email.
-export default function SignIn() {
+export default function SignIn({ initialMode = "signin", onBack }) {
   const { signInWithPassword, createAccount, sendPasswordReset, pendingJoin } = useKitchen();
-  const [mode, setMode] = useState("signin");     // "signin" | "create" | "forgot"
+  const [mode, setMode] = useState(initialMode);   // "signin" | "create" | "forgot"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -54,8 +54,11 @@ export default function SignIn() {
 
   return (
     <AuthLayout title={titles[mode]} subtitle={subtitle}
-      footer={mode === "forgot" ? <button onClick={() => switchTo("signin")} style={linkBtn}>Back to sign in</button>
-        : mode === "signin" ? <button onClick={() => switchTo("forgot")} style={linkBtn}>Forgot password?</button> : null}>
+      footer={<>
+        {mode === "forgot" ? <button onClick={() => switchTo("signin")} style={linkBtn}>Back to sign in</button>
+          : mode === "signin" ? <button onClick={() => switchTo("forgot")} style={linkBtn}>Forgot password?</button> : null}
+        {onBack && mode !== "forgot" && <div style={{ marginTop: 6 }}><button onClick={onBack} style={{ ...linkBtn, color: C.sub }}>About WeeklyForkast</button></div>}
+      </>}>
       {tabs}
       <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <input type="email" autoComplete="email" inputMode="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)}

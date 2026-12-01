@@ -73,7 +73,8 @@ address forwards there via `netlify.toml`). Supabase Site URL / Redirect URLs po
   (`wf_my_households`, `wf_create_household`, `wf_claim_code` (brings a kitchen over from the old household-code table
   and deletes the old row), `wf_join`, `wf_invite_code`, `wf_new_invite`, `wf_members`, `wf_leave`, `wf_remove_member`,
   `wf_delete_account`, `wf_use_ai_member`). Client wrappers are in `src/supabase.js`.
-- Screens: `SignIn` (sign in / create account / forgot) -> `Onboarding` (bring over / join / start) -> the app; `HouseholdMenu` in the top bar. A
+- Screens: `Landing` (public front page for new visitors; skipped for `?join=` links, the installed app, and devices that
+  have signed in before (`wf_signed_in_before` in localStorage)) -> `SignIn` (sign in / create account / forgot) -> `Onboarding` (bring over / join / start) -> the app; `HouseholdMenu` in the top bar. A
   `?join=CODE` link is remembered through sign-in and joins automatically. The current household id is `household`;
   `fnHeaders()` sends `Authorization: Bearer <session token>` + `x-household: <id>` to the Netlify functions, and
   `guard()` checks membership with `wf_use_ai_member` as that person.
